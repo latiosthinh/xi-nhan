@@ -1,0 +1,1 @@
+{ "name": "dock-limits", "version": "0.1.0", "description": "Writes the Claude 5-hour and weekly limit readings to a small local JSON file for the XiNhan agent." }

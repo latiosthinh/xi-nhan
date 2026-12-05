@@ -1,0 +1,11 @@
+{
+  "name": "xperia-dock-mods",
+  "owner": { "name": "XiNhan" },
+  "plugins": [
+    {
+      "name": "dock-limits",
+      "source": "./dock-limits",
+      "description": "Writes the Claude 5-hour and weekly limit readings to a local JSON file for the XiNhan agent."
+    }
+  ]
+}
