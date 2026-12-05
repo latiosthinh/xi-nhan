@@ -1,0 +1,254 @@
+<p align="center">
+  <img src="docs/assets/logo.png" alt="XiNhan logo" width="120">
+</p>
+
+<p align="center">
+  <img src="docs/assets/banner.png" alt="XiNhan — a desk dock showing Claude Code and Codex sessions as pixel Clawd creatures" width="900">
+</p>
+
+<p align="center">
+  <img src="docs/assets/demo.gif" alt="XiNhan dock overview with live session states" width="900">
+</p>
+
+<h1 align="center">XiNhan</h1>
+
+<p align="center"><b>The dock blinks at you when an agent needs you.</b><br>
+<sub>“đèn xi nhan” is Vietnamese for a vehicle’s turn-signal blinker.</sub></p>
+
+<p align="center">
+  <a href="https://github.com/latiosthinh/xi-nhan/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/latiosthinh/xi-nhan/ci.yml?branch=main&label=CI" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
+  <img src="https://img.shields.io/badge/platform-Android%208%2B%20%7C%20Windows-lightgrey" alt="Platform: Android 8+ / Windows">
+  <img src="https://img.shields.io/badge/python-3.11%2B-blue" alt="Python 3.11+">
+  <a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/PRs-welcome-brightgreen.svg" alt="PRs welcome"></a>
+</p>
+
+## What it is
+
+XiNhan is an always-on desk dock for your AI coding agents: a small phone that
+lives on your desk and shows what Claude Code and Codex are doing right now.
+A Python agent on your PC reads the local session transcripts and serves a
+snapshot; the Android kiosk app renders every session as a pixel **Clawd**
+creature — working, waiting for you, running in the background, or asleep —
+plus usage limits and background tasks. When an agent needs your approval, the
+dock blinks at you.
+
+<p align="center">
+  <img src="docs/screens/demo-home.png" alt="Session grid with Clawd creatures, state icons and a project panel" width="860">
+</p>
+
+<p align="center">
+  <img src="docs/screens/demo-rail.png" alt="Details panel for a selected session" width="420">
+  <img src="docs/screens/demo-limits.png" alt="Usage limits: pace meters and 7-day spend chart, one slide per provider" width="420">
+</p>
+
+## See it in action
+
+- [Dock overview with live state changes](docs/assets/demo-overview.mp4)
+- [Project view: Agents and Tasks tabs](docs/assets/demo-project.mp4)
+- [Usage limits: pace meters and 7-day spend](docs/assets/demo-limits.mp4)
+- [Needs-you banner and blinking tile](docs/assets/demo-needs-you.mp4)
+
+## Features
+
+- Live sessions grid with animated pixel Clawd creatures (working / background / waiting / idle)
+- **Needs-you alerts** — a blinking banner and notification card when an agent waits for approval
+- Background state for subagents and long-running tasks
+- Details / Agents / Tasks panel per session (model, tokens, context, cost, current tool)
+- Usage limits band and table for Claude and Codex (5-hour + weekly windows, reset times, outlook)
+- Show on PC / End on PC — focus the session’s window on your PC, or end the session
+- USB first (`adb reverse`), automatic Wi-Fi fallback over LAN
+- Pinned TLS with a self-signed cert and a bearer token on every request
+- Offline cache — the dock keeps the last snapshot when the PC is unreachable
+- Kiosk mode — the app can run as the Android HOME launcher with lock-task support
+
+## How it works
+
+```mermaid
+flowchart LR
+    T["Claude Code / Codex<br/>session transcripts"] --> A["XiNhan PC agent<br/>py -m agent"]
+    A --> L["Pinned TLS<br/>bearer token"]
+    L --> U["USB<br/>adb reverse tcp:8765"]
+    L --> W["LAN<br/>HTTPS"]
+    U --> D["Android dock app<br/>Clawd creatures"]
+    W --> D
+```
+
+## Hardware and requirements
+
+- Any Android 8+ phone, used in landscape. Designed on a small 640×360 dp
+  phone (Sony Xperia XA2 class) — bigger screens just get roomier.
+- Windows 10/11 PC with Python 3.11+, [adb](https://developer.android.com/tools/adb)
+  (platform-tools), and JDK 17 to build the app.
+
+## Quick start
+
+All commands are PowerShell from the repo root.
+
+**1. Clone**
+
+```powershell
+git clone https://github.com/latiosthinh/xi-nhan
+cd xi-nhan
+```
+
+**2. Create your config**
+
+```powershell
+Copy-Item config.example.json config.json
+# edit config.json: replace the REPLACE_WITH_* token placeholders
+```
+
+**3. Start the agent**
+
+```powershell
+py -m agent
+```
+
+**4. Build and install the dock app**
+
+```powershell
+.\gradlew.bat :app:assembleDebug
+scripts\Install-Dock.ps1 -WhatIf     # preview the plan (no side effects)
+scripts\Install-Dock.ps1             # real run: build, install, pair, HOME, adb reverse
+```
+
+`Install-Dock.ps1` picks the device automatically when exactly one is
+attached. With several devices (or none), it fails with a clear message —
+pass `-Serial <id>` or set `$env:XINHAN_ADB_SERIAL`. Useful flags:
+`-SkipBuild`, `-Port`, `-ServerAddress`, `-Token`, `-Pin`, `-CertPath`.
+
+**5. Pair the phone** (also done by Install-Dock; useful standalone)
+
+```powershell
+scripts\Push-DockSettings.ps1 -ServerAddress <pc-lan-ip> -Port 8765 -Token <pairing token>
+```
+
+**6. Optional: Wi-Fi and autostart**
+
+```powershell
+scripts\Enable-Wifi.ps1              # LAN config + certs + phone provisioning + firewall hint
+scripts\Install-Autostart.ps1        # start the agent at logon
+```
+
+To remove everything from the phone: `scripts\Uninstall-Dock.ps1 -WhatIf`
+then the same without `-WhatIf`.
+
+## Configuration
+
+`config.json` (gitignored — never commit it). Token values in
+`config.example.json` are placeholders you replace; don’t print or commit
+real tokens.
+
+| Key | Meaning |
+| --- | --- |
+| `port` | Loopback/USB listener port (also the `adb reverse` port, default `8765`) |
+| `lan.enabled` | Turn on the LAN (Wi-Fi) listener |
+| `lan.bindAddress` | LAN bind address (default `0.0.0.0`) |
+| `lan.certPath` | Pinned self-signed cert for the listeners (`certs/lan.pem`; generated on first LAN start) |
+| `lan.token` | Bearer token the phone sends over LAN (replace the placeholder) |
+| `pairingToken` | Bearer token for the USB/loopback listener (replace the placeholder) |
+| `providers.claude.enabled` | Read Claude Code sessions |
+| `providers.codex.enabled` | Read Codex sessions |
+| `pollIntervals.claudeLimitsSeconds` | How often to refresh Claude rate limits |
+| `pollIntervals.liveTailSeconds` | Transcript live-tail tick |
+| `maxSessionsPerProvider` | Max sessions in a snapshot after ranking (default 20) |
+| `inactivitySleepMinutes` | Inactivity after which a session’s creature goes to sleep |
+| `worryPercent` | Usage % at which a creature starts to worry (default 90) |
+| `timings.workLeaseSeconds` | Inferred working sessions go idle after this with no newer activity (60) |
+| `timings.doneHoldSeconds` | How long a finished session holds before going idle (30) |
+| `priceTable` | Per-model USD-per-MTok rates for the cost estimates |
+| `contextTable` | Per-model context window sizes in tokens |
+| `soundOnDefault` | Notification sound on by default |
+| `nightDim.enabled` / `.start` / `.end` / `.level` | Dim the dock screen between the start and end times at the given brightness level |
+| `pin` | Maintenance PIN for the hidden corner gesture (exit kiosk) |
+
+## Demo mode
+
+See the whole dock with no real sessions and no real config:
+
+```powershell
+py -m agent --demo
+py -m agent --demo --demo-scene ten       # exactly ten tiles
+py -m agent --demo --demo-scene overflow  # more tiles than fit
+py -m agent --demo --demo-scene empty     # nothing running
+```
+
+Demo mode reports a neutral host (`MY-PC`) and demo data only — all the
+screenshots on this page were captured in demo mode. It never touches real
+windows or transcripts.
+
+## Security model
+
+- A **bearer token** authenticates every request on both listeners.
+- LAN and loopback speak **TLS with a pinned self-signed certificate** —
+  the phone compares the served leaf cert to the pinned one, byte for byte,
+  before sending the token. No token ever crosses plain HTTP.
+- **Nothing leaves your PC**: transcripts, tokens, and window titles stay
+  local. “Show on PC” only focuses a window — it never runs commands or
+  types keystrokes.
+
+## Project layout
+
+| Path | What lives there |
+| --- | --- |
+| `agent/` | Python PC agent (config, transcript readers, snapshot server, adb reverse keep-alive) |
+| `app/` | Android kiosk app (Clawd creatures, session grid, details rail, limits) |
+| `scripts/` | PowerShell provisioning and ops (install, pair, Wi-Fi, autostart, device harness) |
+| `tests/` | Python test suites (hermetic — no device or real config needed) |
+| `tools/` | Claude Code mod that feeds limit readings to the agent |
+| `contract/` | The JSON wire contract between agent and app ([contract/v1.md](contract/v1.md)) |
+| `docs/` | Screenshots and this documentation |
+
+**Internal names** (kept unchanged on purpose so existing installs keep
+working): the Android applicationId/package `dev.xperia.aidock`, the Python
+package `agent`, the config dir `%LOCALAPPDATA%\xperia-dock`, and the mod id
+`dock-limits`. Renaming them is a known follow-up.
+
+## Development
+
+```powershell
+py -m unittest discover -s tests                  # Python suite (625 tests)
+./gradlew :app:testDebugUnitTest                  # Android/JVM suite (320 tests)
+claude plugin test tools/claude-mod/dock-limits   # mod suite (12 tests; needs the Claude Code CLI, not in CI)
+./gradlew :app:assembleDebug                      # build the APK
+```
+
+Git-bash gotcha: Gradle’s daemon needs the normal Windows temp dir, so run
+the gradle wrapper as `env -u TMP -u TEMP ./gradlew.bat …` from git-bash.
+
+## Roadmap
+
+- More Clawd creatures and animations (per-tool and per-model variants)
+- More session providers (Gemini CLI, custom JSONL feeds)
+- More languages for the UI (Vietnamese first)
+- Per-project tiles and filters on the dock
+
+Good first issues are labelled `good first issue` — the creature art pipeline
+(`app/src/main/assets/clawd/`) and the demo scenarios are friendly places to
+start.
+
+## Contributing
+
+Contributions welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) and the
+[Code of Conduct](CODE_OF_CONDUCT.md). Security reports: [SECURITY.md](SECURITY.md).
+Release notes: [CHANGELOG.md](CHANGELOG.md).
+
+## Credits
+
+Clawd pixel art is adapted from
+[clawd-tank](https://github.com/marciogranzotto/clawd-tank) by
+Marcio Granzotto Rodrigues, MIT License, © 2026 (see
+[app/src/main/assets/clawd/LICENSE.txt](app/src/main/assets/clawd/LICENSE.txt)).
+Thanks to the Claude Code and Codex CLIs for doing the real work.
+
+## Disclaimer
+
+XiNhan is an independent project, not affiliated with or endorsed by
+Anthropic, OpenAI or Sony. Claude, Clawd, Codex and Xperia are trademarks of
+their respective owners.
+
+## License
+
+MIT — see [LICENSE](LICENSE). Copyright (c) 2026 Thinh Nguyen and XiNhan
+contributors.
