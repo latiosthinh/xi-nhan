@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Discussions
+    url: https://github.com/latiosthinh/xi-nhan/discussions
+    about: Ask questions and share ideas with the community.
+  - name: Security vulnerability
+    url: https://github.com/latiosthinh/xi-nhan/security/advisories/new
+    about: Report security issues privately — never in a public issue.

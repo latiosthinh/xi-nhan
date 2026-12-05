@@ -1,0 +1,57 @@
+name: Bug report
+description: Report something broken in XiNhan (agent, app, scripts or mod).
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: The bug, in a few sentences. What did you see instead of what you expected?
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: The smallest sequence of steps that triggers the bug.
+      placeholder: |
+        1. Start the agent with '...'
+        2. Tap '...'
+        3. See error
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, Python version, Android model + version, app version.
+      placeholder: |
+        OS: Windows 11
+        Python: 3.11.9
+        Phone: Pixel 8, Android 15
+        App version: 0.1.0
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: How were you running it?
+      options:
+        - Real device
+        - Demo mode
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Relevant agent/app/script log lines. Never paste tokens, PINs or certificates.
+      render: shell

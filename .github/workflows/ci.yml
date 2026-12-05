@@ -1,0 +1,39 @@
+# CI for XiNhan.
+#
+# There is deliberately NO job for the mod tests (tools/claude-mod/dock-limits):
+# they run as `claude plugin test tools/claude-mod/dock-limits`, need the Claude
+# Code CLI and cannot run headless in CI. They are local-only — run them before
+# touching the mod.
+
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  python:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      # Python tests requiring adb / a real device / the real config skip
+      # themselves with a clear reason and must never fail CI.
+      - run: python -m unittest discover -s tests
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew :app:testDebugUnitTest :app:assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
