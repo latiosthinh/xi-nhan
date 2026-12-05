@@ -1,0 +1,289 @@
+{
+  "schemaVersion": 1,
+  "streamId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+  "revision": 42,
+  "observedAt": "2026-12-02T10:15:00Z",
+  "timeZone": "Asia/Bangkok",
+  "hostName": "STUDIO-PC",
+  "providers": [
+    {
+      "id": "claude",
+      "displayName": "Claude",
+      "logoKey": "logo_claude",
+      "petKey": "pet_claude_orange",
+      "state": "ok",
+      "petState": "working",
+      "planLabel": "Max",
+      "sessionTotal": 11,
+      "sources": [
+        {
+          "id": "usage_api",
+          "label": "Usage API",
+          "freshness": {
+            "lastSuccessAt": "2026-12-02T10:14:30Z",
+            "lastAttemptAt": "2026-12-02T10:14:30Z",
+            "stale": false,
+            "error": null
+          }
+        },
+        {
+          "id": "local_log",
+          "label": "Local session log",
+          "freshness": {
+            "lastSuccessAt": "2026-12-01T22:05:11Z",
+            "lastAttemptAt": "2026-12-02T10:14:00Z",
+            "stale": true,
+            "error": "log file not found since rotation",
+            "errorKind": "unknown",
+            "retryAfterSeconds": null
+          }
+        }
+      ],
+      "limits": [
+        {
+          "kind": "five_hour",
+          "usedPercent": 62.5,
+          "resetsAt": "2026-12-02T11:00:00Z",
+          "label": "5-hour",
+          "windowSeconds": 18000,
+          "elapsedPercent": 85.0
+        },
+        {
+          "kind": "weekly",
+          "usedPercent": 41.2,
+          "resetsAt": "2026-12-05T00:00:00Z",
+          "label": "Weekly",
+          "windowSeconds": 604800,
+          "elapsedPercent": 63.24
+        },
+        {
+          "kind": "model_weekly",
+          "usedPercent": 88.0,
+          "resetsAt": "2026-12-04T00:00:00Z",
+          "label": "Sonnet weekly",
+          "windowSeconds": 604800,
+          "elapsedPercent": 77.53
+        },
+        {
+          "kind": "model_weekly",
+          "usedPercent": 34.5,
+          "resetsAt": null,
+          "label": "Opus weekly",
+          "windowSeconds": null,
+          "elapsedPercent": null
+        }
+      ],
+      "totals": {
+        "today": {
+          "inputTokens": 1250000,
+          "cacheReadTokens": 8400000,
+          "cacheWriteTokens": 320000,
+          "outputTokens": 180000,
+          "costUsd": 14.73
+        },
+        "sevenDay": {
+          "inputTokens": 9100000,
+          "cacheReadTokens": 61200000,
+          "cacheWriteTokens": 2400000,
+          "outputTokens": 1310000,
+          "costUsd": null
+        }
+      },
+      "todayByModel": [
+        {
+          "model": "claude-sonnet-4",
+          "bucket": {
+            "inputTokens": 980000,
+            "cacheReadTokens": 6700000,
+            "cacheWriteTokens": 250000,
+            "outputTokens": 142000,
+            "costUsd": 11.42
+          }
+        },
+        {
+          "model": "claude-opus-4",
+          "bucket": {
+            "inputTokens": 270000,
+            "cacheReadTokens": 1700000,
+            "cacheWriteTokens": 70000,
+            "outputTokens": 38000,
+            "costUsd": 3.31
+          }
+        },
+        {
+          "model": "claude-haiku-3.5",
+          "bucket": {
+            "inputTokens": 0,
+            "cacheReadTokens": 0,
+            "cacheWriteTokens": 0,
+            "outputTokens": 0,
+            "costUsd": 0
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "opaqueId": "s-9f2e7c1a",
+          "project": "xperia-ai-dock",
+          "title": "Build the dock APK and fix the rail button",
+          "state": "working",
+          "lastActivity": "2026-12-02T10:14:50Z",
+          "model": "claude-sonnet-4",
+          "tokens": 214000,
+          "tool": "Bash",
+          "activity": "Bash: gradlew assembleDebug",
+          "lastActivityAt": "2026-12-02T10:14:50Z",
+          "startedAt": "2026-12-02T09:58:12Z",
+          "turnStartedAt": "2026-12-02T10:14:31Z",
+          "lastTurnDurationSeconds": 19.4,
+          "contextUsedTokens": 186240,
+          "contextSizeTokens": 200000,
+          "costUsd": 4.82
+        },
+        {
+          "opaqueId": "s-44b0d8e2",
+          "project": "clean-tv",
+          "title": "Fix the player activity lifecycle crash",
+          "state": "waiting",
+          "lastActivity": "2026-12-02T10:02:17Z",
+          "model": "claude-opus-4",
+          "tokens": 98000,
+          "tool": null,
+          "activity": "Waiting for permission",
+          "lastActivityAt": "2026-12-02T10:02:17Z",
+          "startedAt": "2026-12-02T09:41:03Z",
+          "turnStartedAt": null,
+          "lastTurnDurationSeconds": null,
+          "contextUsedTokens": null,
+          "contextSizeTokens": 200000,
+          "costUsd": 1.94
+        },
+        {
+          "opaqueId": "s-71aa3f60",
+          "project": "xperia-ai-dock",
+          "title": "Trim the Clawd animation margins",
+          "state": "idle",
+          "lastActivity": "2026-12-02T08:47:03Z",
+          "model": "claude-haiku-3.5",
+          "tokens": 12000,
+          "tool": null,
+          "activity": "Idle",
+          "lastActivityAt": "2026-12-02T08:47:03Z",
+          "startedAt": "2026-12-02T08:12:44Z",
+          "turnStartedAt": null,
+          "lastTurnDurationSeconds": 42.7,
+          "contextUsedTokens": 8412,
+          "contextSizeTokens": 200000,
+          "costUsd": 0
+        },
+        {
+          "opaqueId": "s-0c5d91be",
+          "project": "misc-scripts",
+          "title": "Clean up the deployment scripts",
+          "state": "done",
+          "lastActivity": "2026-12-01T19:20:44Z",
+          "model": "claude-sonnet-4",
+          "tokens": 502000,
+          "tool": null,
+          "activity": "Done",
+          "lastActivityAt": "2026-12-01T19:20:44Z",
+          "startedAt": "2026-12-01T18:03:10Z",
+          "turnStartedAt": null,
+          "lastTurnDurationSeconds": null,
+          "contextUsedTokens": null,
+          "contextSizeTokens": null,
+          "costUsd": 6.11
+        }
+      ],
+      "counts": {
+        "running": 1,
+        "waiting": 1,
+        "idle": 1
+      }
+    },
+    {
+      "id": "codex",
+      "displayName": "Codex",
+      "logoKey": "logo_codex",
+      "petKey": "pet_codex_gray",
+      "state": "no_data",
+      "petState": "sleeping",
+      "planLabel": null,
+      "sessionTotal": 0,
+      "sources": [
+        {
+          "id": "usage_api",
+          "label": "Usage API",
+          "freshness": {
+            "lastSuccessAt": null,
+            "lastAttemptAt": "2026-12-02T10:14:00Z",
+            "stale": true,
+            "error": "never returned data: not logged in",
+            "errorKind": "sign_in_expired",
+            "retryAfterSeconds": null
+          }
+        },
+        {
+          "id": "local_log",
+          "label": "Local session log",
+          "freshness": {
+            "lastSuccessAt": null,
+            "lastAttemptAt": "2026-12-02T10:14:00Z",
+            "stale": true,
+            "error": null
+          }
+        }
+      ],
+      "limits": [],
+      "totals": {
+        "today": {
+          "inputTokens": 0,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0,
+          "outputTokens": 0,
+          "costUsd": null
+        },
+        "sevenDay": {
+          "inputTokens": 0,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0,
+          "outputTokens": 0,
+          "costUsd": null
+        }
+      },
+      "todayByModel": [],
+      "sessions": [],
+      "counts": {
+        "running": 0,
+        "waiting": 0,
+        "idle": 0
+      }
+    }
+  ],
+  "counts": {
+    "running": 1,
+    "waiting": 1,
+    "idle": 1
+  },
+  "petState": "worried",
+  "notifications": [
+    {
+      "id": "n-20261202-100217-44b0d8e2",
+      "providerId": "claude",
+      "sessionId": "s-44b0d8e2",
+      "project": "clean-tv",
+      "kind": "waiting",
+      "occurredAt": "2026-12-02T10:02:17Z",
+      "activity": "Bash: npm test"
+    },
+    {
+      "id": "n-20261201-192044-0c5d91be",
+      "providerId": "claude",
+      "sessionId": "s-0c5d91be",
+      "project": "misc-scripts",
+      "kind": "finished",
+      "occurredAt": "2026-12-01T19:20:44Z",
+      "activity": "Bash: pytest -q"
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">XiNhan</string>
+    <string name="kiosk_pin_title">Enter PIN</string>
+    <string name="kiosk_pin_message">Enter the dock PIN to open settings.</string>
+    <string name="kiosk_pin_hint">PIN</string>
+    <string name="kiosk_pin_wrong">Incorrect PIN</string>
+    <string name="kiosk_open_system_settings">Open system settings</string>
+</resources>

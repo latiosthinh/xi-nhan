@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Conservative device-admin policy for the dock kiosk.
+  Deliberately minimal: no wipe-data, no reset-password, no disable-camera.
+  Lock-task allowlisting and persistent-HOME are device-owner APIs and do
+  not need policy flags here; these two only cover mild admin behaviors.
+-->
+<device-admin>
+    <uses-policies>
+        <limit-password />
+        <force-lock />
+    </uses-policies>
+</device-admin>

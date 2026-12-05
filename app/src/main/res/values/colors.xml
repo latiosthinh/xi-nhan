@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg">#0A0B0D</color>
+    <color name="surface">#131519</color>
+    <color name="surface_selected">#1A1D23</color>
+    <color name="border">#1F232A</color>
+    <color name="border_selected">#4A515C</color>
+    <color name="divider">#1A1D22</color>
+    <color name="section_rule">#2A2F37</color>
+    <color name="text">#ECEEF1</color>
+    <color name="text2">#9AA3AE</color>
+    <color name="text3">#6E7782</color>
+    <color name="red">#F0716B</color>
+    <color name="green">#6FD49A</color>
+    <color name="card">#161B22</color>
+    <color name="text_dim">#8B949E</color>
+    <color name="ok">#3FB950</color>
+    <color name="warn">#D29922</color>
+    <color name="err">#F85149</color>
+    <color name="accent">#58A6FF</color>
+</resources>

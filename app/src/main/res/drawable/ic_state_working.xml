@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- U2 working glyph: 8-point asterisk/sparkle, Material-Symbols-style outline,
+     2 dp stroke, rounded caps. Tinted #7EE2A8; StateIconView animates it. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M12,3.5 L12,20.5 M3.5,12 L20.5,12 M6,6 L18,18 M18,6 L6,18"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2" />
+</vector>
