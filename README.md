@@ -79,7 +79,7 @@ flowchart LR
 - Any Android 8+ phone, used in landscape. Designed on a small 640×360 dp
   phone (Sony Xperia XA2 class) — bigger screens just get roomier.
 - Windows 10/11 PC with Python 3.11+, [adb](https://developer.android.com/tools/adb)
-  (platform-tools), and JDK 17 to build the app.
+  (platform-tools), and JDK 21 to build the app.
 
 ## Quick start
 

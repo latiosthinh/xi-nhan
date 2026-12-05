@@ -10,7 +10,7 @@ The project is developed on Windows. From any clone location:
 
 1. Clone the repo.
 2. **Python 3.11+** for the PC agent and its tests. Verify with `py --version`.
-3. **JDK 17 + Android SDK** for the app (`app/`), plus `adb` (platform-tools)
+3. **JDK 21 + Android SDK** for the app (`app/`), plus `adb` (platform-tools)
    on PATH for device work.
 4. Run the Python suite: `py -m unittest discover -s tests`.
 
