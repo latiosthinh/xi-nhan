@@ -1,0 +1,35 @@
+{
+  "frameWidth": 50,
+  "frameHeight": 52,
+  "fps": 20,
+  "frameCount": 120,
+  "columns": 81,
+  "loop": true,
+  "scale": 2,
+  "atlas": {
+    "width": 4050,
+    "height": 104
+  },
+  "crop": {
+    "x": -9,
+    "y": -8,
+    "w": 25,
+    "h": 26
+  },
+  "body": {
+    "x": 20,
+    "y": 28,
+    "w": 30,
+    "h": 18
+  },
+  "anchor": {
+    "x": 33,
+    "y": 35
+  },
+  "viewBox": {
+    "x": -10,
+    "y": -20,
+    "w": 50,
+    "h": 40
+  }
+}
