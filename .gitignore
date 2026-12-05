@@ -1,0 +1,41 @@
+# local config (tracked example: config.example.json)
+config.json
+config.local.json
+
+# runtime state
+runtime/
+state.db
+*.db
+*.db-*
+
+# pairing material
+certs/
+*.pem
+*.key
+tokens
+
+# build outputs
+build/
+app/build/
+.gradle/
+local.properties
+*.apk
+
+# captures / logs
+captures/
+logs/
+*.log
+gradle-out.txt
+
+# scratch / local tooling
+tmp-*
+.claude/
+.playwright-mcp/
+
+# python
+__pycache__/
+*.pyc
+
+# editors
+.idea/
+.vscode/
