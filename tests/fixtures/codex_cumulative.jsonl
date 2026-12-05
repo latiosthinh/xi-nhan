@@ -1,0 +1,6 @@
+{"timestamp":"2026-12-02T10:00:00Z","type":"session_meta","payload":{"id":"codex-sess-0001","cwd":"C:\\work\\fakeproj"}}
+{"timestamp":"2026-12-02T10:00:01Z","type":"turn_context","payload":{"cwd":"C:\\work\\fakeproj","model":"gpt-5"}}
+{"timestamp":"2026-12-02T10:00:02Z","type":"task_started","payload":{}}
+{"timestamp":"2026-12-02T10:00:10Z","type":"token_count","payload":{"info":{"total_token_usage":{"input_tokens":1000,"cached_input_tokens":200,"output_tokens":100,"total_tokens":1100},"last_token_usage":{"input_tokens":1000,"cached_input_tokens":200,"output_tokens":100,"total_tokens":1100}},"rate_limits":{"primary":{"window_minutes":300,"used_percent":40.0,"resets_at":"2026-12-02T12:00:00Z"},"secondary":{"window_minutes":10080,"used_percent":10.0,"resets_at":"2026-12-09T00:00:00Z"}}}}
+{"timestamp":"2026-12-02T10:05:00Z","type":"token_count","payload":{"info":{"total_token_usage":{"input_tokens":2500,"cached_input_tokens":400,"output_tokens":300,"total_tokens":2800},"last_token_usage":{"input_tokens":1500,"cached_input_tokens":200,"output_tokens":200,"total_tokens":1700}}}}
+{"timestamp":"2026-12-02T10:06:00Z","type":"task_complete","payload":{}}

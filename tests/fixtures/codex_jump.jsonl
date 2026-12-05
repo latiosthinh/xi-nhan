@@ -1,0 +1,3 @@
+{"timestamp":"2026-12-02T14:00:00Z","type":"session_meta","payload":{"id":"codex-sess-0005","cwd":"C:\\work\\fakeproj"}}
+{"timestamp":"2026-12-02T14:00:05Z","type":"token_count","payload":{"info":{"total_token_usage":{"input_tokens":2000,"cached_input_tokens":0,"output_tokens":100,"total_tokens":2100},"last_token_usage":{"input_tokens":2000,"cached_input_tokens":0,"output_tokens":100,"total_tokens":2100}}}}
+{"timestamp":"2026-12-02T14:00:10Z","type":"token_count","payload":{"info":{"total_token_usage":{"input_tokens":9000000,"cached_input_tokens":0,"output_tokens":450000,"total_tokens":9450000},"last_token_usage":{"input_tokens":100,"cached_input_tokens":0,"output_tokens":10,"total_tokens":110}}}}
