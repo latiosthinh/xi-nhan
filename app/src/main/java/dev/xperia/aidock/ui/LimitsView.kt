@@ -18,6 +18,7 @@ import android.widget.TextView
 import dev.xperia.aidock.data.LimitWindow
 import dev.xperia.aidock.data.Provider
 import java.time.Instant
+import java.util.EnumSet
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import kotlin.math.abs
@@ -385,6 +386,213 @@ internal fun tintGlowGeometry(w: Int, h: Int): FloatArray = floatArrayOf(
     0.27f * w, 0.21f * h, // semi-axes: 0.01w / 0.01h margin before each edge
 )
 
+// ---------------------------- F1/F6/F10: bind planning (pure, JVM-tested)
+// The views below apply EXACTLY the writes these plans return: an empty plan
+// means zero view writes, and a stable structure plan means zero rebuilds.
+
+/** Everything one meter row's views display (F1: field-level rebind). */
+data class MeterFields(
+    val usedText: String,
+    val levelColor: Int,
+    val statusText: String,
+    val statusColor: Int,
+    val dotVisible: Boolean,
+    val resetsText: String,
+    val usedPercent: Float,
+    val projectedPercent: Float?,
+    val pacePercent: Float?,
+    val hitsLimit: Boolean,
+    val capLeft: String,
+    val capRight: String,
+    val capRightColor: Int,
+)
+
+/** [MeterRow] -> displayed fields. */
+fun meterFields(r: MeterRow): MeterFields = MeterFields(
+    usedText = r.usedText,
+    levelColor = r.levelColor,
+    statusText = r.statusText,
+    statusColor = r.statusColor,
+    dotVisible = r.statusText.isNotEmpty(),
+    resetsText = r.resetsText,
+    usedPercent = r.usedPercent.toFloat(),
+    projectedPercent = r.projectedPercent?.toFloat(),
+    pacePercent = r.pacePercent?.toFloat(),
+    hitsLimit = r.hitsLimit,
+    capLeft = r.captionLeft,
+    capRight = r.captionRight,
+    capRightColor = r.captionRightColor,
+)
+
+/** Which row fields a rebind must write (values always taken from `next`). */
+enum class MeterWrite {
+    USED_TEXT,
+    LEVEL_COLOR,
+    STATUS_TEXT,
+    STATUS_COLOR,
+    DOT_VISIBILITY,
+    RESETS_TEXT,
+    USED_PERCENT,
+    PROJECTED,
+    PACE,
+    HITS_LIMIT,
+    CAP_LEFT,
+    CAP_RIGHT,
+    CAP_RIGHT_COLOR,
+}
+
+/** Writes to go from [prev] to [next]; empty = zero view writes. */
+fun meterWrites(prev: MeterFields?, next: MeterFields): Set<MeterWrite> {
+    if (prev == null) return MeterWrite.entries.toSet()
+    val w = EnumSet.noneOf(MeterWrite::class.java)
+    if (prev.usedText != next.usedText) w.add(MeterWrite.USED_TEXT)
+    if (prev.levelColor != next.levelColor) w.add(MeterWrite.LEVEL_COLOR)
+    if (prev.statusText != next.statusText) w.add(MeterWrite.STATUS_TEXT)
+    if (prev.statusColor != next.statusColor) w.add(MeterWrite.STATUS_COLOR)
+    if (prev.dotVisible != next.dotVisible) w.add(MeterWrite.DOT_VISIBILITY)
+    if (prev.resetsText != next.resetsText) w.add(MeterWrite.RESETS_TEXT)
+    if (prev.usedPercent != next.usedPercent) w.add(MeterWrite.USED_PERCENT)
+    if (prev.projectedPercent != next.projectedPercent) w.add(MeterWrite.PROJECTED)
+    if (prev.pacePercent != next.pacePercent) w.add(MeterWrite.PACE)
+    if (prev.hitsLimit != next.hitsLimit) w.add(MeterWrite.HITS_LIMIT)
+    if (prev.capLeft != next.capLeft) w.add(MeterWrite.CAP_LEFT)
+    if (prev.capRight != next.capRight) w.add(MeterWrite.CAP_RIGHT)
+    if (prev.capRightColor != next.capRightColor) w.add(MeterWrite.CAP_RIGHT_COLOR)
+    return w
+}
+
+/** Slide bars (SpendBarsView) fields. */
+data class BarsFields(
+    val dayCosts: List<Double?>,
+    val accent: Int,
+    val labels: List<String>,
+    val avgText: String,
+    val todayText: String,
+)
+
+/**
+ * Everything one slide's non-row views display. `plan`/`updated` of "" hide
+ * their marker (presence is a field, never a structural change).
+ */
+data class SlideFields(
+    val name: String,
+    val plan: String,
+    val updated: String,
+    val updatedDim: Boolean,
+    val todayText: String,
+    val sevenText: String,
+    val avgLine: String,
+    val bars: BarsFields,
+)
+
+/** Provider -> displayed slide fields (F1: text/colors rebind without layout). */
+fun slideFields(p: Provider, nowMs: Long, dimUpdated: Boolean): SlideFields {
+    val chart = barChart(p.totals.dayCosts)
+    val avg = p.totals.dayCosts?.let { chart.avg } ?: (p.totals.sevenDay.costUsd?.div(7.0))
+    val today = p.totals.today.costUsd
+    val freshMs = limitsSource(p.sources)?.freshness?.lastSuccessAt?.let(Format::parseRfc3339)
+    return SlideFields(
+        name = p.displayName,
+        plan = p.planLabel.orEmpty(),
+        updated = freshMs?.let { "updated ${Format.ago(it, nowMs)}" }.orEmpty(),
+        updatedDim = dimUpdated,
+        todayText = costAmt(p.totals.today.costUsd),
+        sevenText = costAmt(p.totals.sevenDay.costUsd),
+        avgLine = avgLineText(avg, today),
+        bars = BarsFields(
+            dayCosts = p.totals.dayCosts.orEmpty(),
+            accent = Theme.providerAccent(p.id),
+            labels = dayLetters(nowMs),
+            avgText = avg?.let { "avg ${costAmt(it)}" } ?: "",
+            todayText = costAmt(today).takeIf { today != null } ?: "",
+        ),
+    )
+}
+
+/** Which slide fields a rebind must write. */
+enum class SlideWrite {
+    NAME,
+    PLAN,
+    UPDATED_TEXT,
+    UPDATED_DIM,
+    TODAY,
+    SEVEN,
+    AVG_LINE,
+    BAR_COSTS,
+    BAR_ACCENT,
+    BAR_LABELS,
+    BAR_AVG_TEXT,
+    BAR_TODAY_TEXT,
+}
+
+/** Writes to go from [prev] to [next]; empty = zero view writes. */
+fun slideWrites(prev: SlideFields?, next: SlideFields): Set<SlideWrite> {
+    if (prev == null) return SlideWrite.entries.toSet()
+    val w = EnumSet.noneOf(SlideWrite::class.java)
+    if (prev.name != next.name) w.add(SlideWrite.NAME)
+    if (prev.plan != next.plan) w.add(SlideWrite.PLAN)
+    if (prev.updated != next.updated) w.add(SlideWrite.UPDATED_TEXT)
+    if (prev.updatedDim != next.updatedDim) w.add(SlideWrite.UPDATED_DIM)
+    if (prev.todayText != next.todayText) w.add(SlideWrite.TODAY)
+    if (prev.sevenText != next.sevenText) w.add(SlideWrite.SEVEN)
+    if (prev.avgLine != next.avgLine) w.add(SlideWrite.AVG_LINE)
+    if (prev.bars.dayCosts != next.bars.dayCosts) w.add(SlideWrite.BAR_COSTS)
+    if (prev.bars.accent != next.bars.accent) w.add(SlideWrite.BAR_ACCENT)
+    if (prev.bars.labels != next.bars.labels) w.add(SlideWrite.BAR_LABELS)
+    if (prev.bars.avgText != next.bars.avgText) w.add(SlideWrite.BAR_AVG_TEXT)
+    if (prev.bars.todayText != next.bars.todayText) w.add(SlideWrite.BAR_TODAY_TEXT)
+    return w
+}
+
+/** F1: meter-row identity — the window's kind + label. */
+fun windowIdentity(l: LimitWindow): String = "${l.kind}\u0001${l.label}"
+
+/**
+ * F1: identity list of a provider's windows, deduplicated (two windows
+ * sharing kind+label keep distinct keys so rows never collide).
+ */
+fun windowIdentities(limits: List<LimitWindow>): List<String> {
+    val seen = HashMap<String, Int>(limits.size)
+    return limits.map { l ->
+        val base = windowIdentity(l)
+        val n = seen.merge(base, 1) { a, b -> a + b }!!
+        if (n == 1) base else "$base\u0002$n"
+    }
+}
+
+/**
+ * F1: identity-keyed row reconcile. `changed` only when the window set or
+ * order actually differs — re-binding identical windows keeps every view.
+ */
+data class RowReconcile(val changed: Boolean, val order: List<String>, val drop: List<String>)
+
+fun reconcileRows(existing: List<String>, incoming: List<String>): RowReconcile = RowReconcile(
+    changed = existing != incoming,
+    order = incoming,
+    drop = existing.filter { it !in incoming },
+)
+
+/**
+ * F1: keyed slide-structure reconcile. `changed` only on provider insert,
+ * remove or reorder (a data update keeps the cards); `page` is the page to
+ * restore — the SELECTED provider's index in the incoming order (selection
+ * survives reordering), clamped when it disappeared.
+ */
+data class SlideStructure(val changed: Boolean, val page: Int)
+
+fun slideStructure(
+    existing: List<String>,
+    incoming: List<String>,
+    selectedId: String?,
+    oldPage: Int,
+): SlideStructure {
+    val changed = existing != incoming
+    if (!changed) return SlideStructure(false, oldPage)
+    val page = if (selectedId != null && selectedId in incoming) incoming.indexOf(selectedId)
+    else clampSlide(oldPage, incoming.size)
+    return SlideStructure(true, page)
+}
+
 /**
  * Limits detail page (limits-proto): one full-width slide per provider in a
  * snap horizontal pager (dots below), each slide a faint provider tint with a
@@ -397,8 +605,10 @@ class LimitsView @JvmOverloads constructor(
     attrs: AttributeSet? = null,
 ) : LinearLayout(context, attrs) {
 
+    /** F1: one retained meter row, keyed by window identity. */
     private class MeterRef(
-        val window: LimitWindow,
+        val id: String,
+        val rowView: View,
         val pct: TextView,
         val pctSign: TextView,
         val status: TextView,
@@ -407,12 +617,39 @@ class LimitsView @JvmOverloads constructor(
         val meter: MeterView,
         val capLeft: TextView,
         val capRight: TextView,
-    )
+    ) {
+        /** Last window data (rebound without touching views). */
+        var window: LimitWindow? = null
+
+        /** Last written fields (null = never bound -> write everything). */
+        var fields: MeterFields? = null
+    }
+
+    /** F1: one retained slide card, keyed by provider id. */
+    private class SlideCard(
+        val id: String,
+        val root: TintFrame,
+        val nameText: TextView,
+        val planText: TextView,
+        val updatedDot: View,
+        val updatedText: TextView,
+        val todayText: TextView,
+        val sevenText: TextView,
+        val avgLine: TextView,
+        val bars: SpendBarsView,
+        val limitColumn: LinearLayout,
+    ) {
+        val rows = LinkedHashMap<String, MeterRef>()
+        var fields: SlideFields? = null
+    }
 
     private val pager = SnapPager(context)
     private val dots = LinearLayout(context).apply { gravity = Gravity.CENTER_HORIZONTAL }
-    private val rowRefs = ArrayList<MeterRef>(8)
+
+    /** F1: slide cards keyed by provider id; map order = display order. */
+    private var cards = LinkedHashMap<String, SlideCard>()
     private var pageIndex = 0
+    private var activeDot = -1
 
     init {
         orientation = VERTICAL
@@ -429,67 +666,160 @@ class LimitsView @JvmOverloads constructor(
         )
     }
 
+    /**
+     * F1: field-level bind. Structure (cards, rows, dots) reconciles ONLY on
+     * provider insert/remove/reorder; re-binding the same providers writes
+     * just the changed fields and never moves the pager (F10).
+     */
     fun bind(providers: List<Provider>, nowMs: Long, offline: Boolean) {
-        rowRefs.clear()
-        pager.clearCards()
-        dots.removeAllViews()
-        for (p in providers) {
-            val status = providerLimitsStatus(p, nowMs)
-            // D1: staleness/offline dims only the "updated" marker (0.55),
-            // never the whole slide (root stays SLIDE_ROOT_ALPHA).
-            val dimUpdated = offline || status.display != LimitsDisplay.OK
-            pager.addCard(slide(p, nowMs, dimUpdated))
+        val incoming = providers.map { it.id }
+        val structure = slideStructure(cardOrder(), incoming, selectedProviderId(), pageIndex)
+        if (structure.changed) {
+            pageIndex = structure.page
+            rebuildCards(providers)
+            // F10: restore the page ONLY on a real structure change.
+            pager.scrollToPage(pageIndex)
         }
-        for (i in providers.indices) {
-            val dot = View(context).apply {
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(SessionPresentation.TILE_RADIUS_DP).toFloat()
-                    setColor(if (i == pageIndex) Theme.TEXT else Theme.SECTION_RULE)
-                }
-                setOnClickListener {
-                    pageIndex = i
-                    pager.scrollToPage(i)
-                    updateDots()
+        for (p in providers) {
+            val card = cards[p.id] ?: continue
+            syncRows(card, p)
+            bindRows(card, nowMs)
+            bindCard(card, p, nowMs, offline)
+        }
+    }
+
+    /** 1 s tick — countdowns + G21 expiry flips on the retained meter rows. */
+    fun tick(nowMs: Long) {
+        for (card in cards.values) bindRows(card, nowMs)
+    }
+
+    // ------------------------------------------------- test hooks (same module)
+
+    internal fun cardOrder(): List<String> = cards.keys.toList()
+    internal fun cardViews(): List<View> = cards.values.map { it.root }
+    internal fun currentPage(): Int = pageIndex
+    internal fun rowIds(providerId: String): List<String> =
+        cards[providerId]?.rows?.keys?.toList().orEmpty()
+
+    internal fun rowViews(providerId: String): List<View> =
+        cards[providerId]?.rows?.values?.map { it.rowView }.orEmpty()
+
+    internal fun snapPager(): SnapPager = pager
+
+    private fun selectedProviderId(): String? = cardOrder().getOrNull(pageIndex)
+
+    /** F1: reuse every kept card; create/drop only for real membership changes. */
+    private fun rebuildCards(providers: List<Provider>) {
+        val kept = cards
+        cards = LinkedHashMap(providers.size)
+        for (p in providers) {
+            cards[p.id] = kept.remove(p.id) ?: createCard(p)
+        }
+        pager.clearCards()
+        for (card in cards.values) pager.addCard(card.root)
+        buildDots(providers.size, pageIndex)
+    }
+
+    /** F1: window rows keyed by identity — create/drop only real changes. */
+    private fun syncRows(card: SlideCard, p: Provider) {
+        val incoming = windowIdentities(p.limits)
+        val windows = p.limits.zip(incoming)
+        val rec = reconcileRows(card.rows.keys.toList(), incoming)
+        if (rec.changed) {
+            for (id in rec.drop) {
+                card.rows.remove(id)?.let { card.limitColumn.removeView(it.rowView) }
+            }
+            for ((l, id) in windows) {
+                if (id !in card.rows) card.rows[id] = createMeterRow(id, l)
+            }
+            card.limitColumn.removeAllViews()
+            for (id in rec.order) {
+                card.limitColumn.addView(
+                    card.rows[id]!!.rowView,
+                    LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f),
+                )
+            }
+        }
+        for ((l, id) in windows) card.rows[id]?.window = l
+    }
+
+    /** F1: row fields — text/colors/captions, exactly what changed. */
+    private fun bindRows(card: SlideCard, nowMs: Long) {
+        for (row in card.rows.values) {
+            val window = row.window ?: continue
+            val next = meterFields(meterRow(window, nowMs))
+            val writes = meterWrites(row.fields, next)
+            if (writes.isEmpty()) continue
+            for (w in writes) {
+                when (w) {
+                    MeterWrite.USED_TEXT -> Theme.setText(row.pct, next.usedText)
+                    MeterWrite.LEVEL_COLOR -> {
+                        row.pctSign.setTextColor(next.levelColor)
+                        row.meter.levelColor = next.levelColor
+                    }
+                    MeterWrite.STATUS_TEXT -> Theme.setText(row.status, next.statusText)
+                    MeterWrite.STATUS_COLOR -> {
+                        row.status.setTextColor(next.statusColor)
+                        row.dot.background.setTint(next.statusColor)
+                    }
+                    MeterWrite.DOT_VISIBILITY ->
+                        row.dot.visibility = if (next.dotVisible) VISIBLE else GONE
+                    MeterWrite.RESETS_TEXT -> Theme.setText(row.resets, next.resetsText)
+                    MeterWrite.USED_PERCENT -> row.meter.usedPercent = next.usedPercent
+                    MeterWrite.PROJECTED -> row.meter.projectedPercent = next.projectedPercent
+                    MeterWrite.PACE -> row.meter.pacePercent = next.pacePercent
+                    MeterWrite.HITS_LIMIT -> row.meter.projectedHitsLimit = next.hitsLimit
+                    MeterWrite.CAP_LEFT -> Theme.setText(row.capLeft, next.capLeft)
+                    MeterWrite.CAP_RIGHT -> Theme.setText(row.capRight, next.capRight)
+                    MeterWrite.CAP_RIGHT_COLOR -> row.capRight.setTextColor(next.capRightColor)
                 }
             }
-            val size = if (i == pageIndex) dpf(DOT_ACTIVE_W_DP) else dpf(DOT_DP)
-            dots.addView(
-                dot,
-                LayoutParams(size, dpf(DOT_DP)).apply {
-                    marginStart = dpf(DOT_GAP_HALF_DP)
-                    marginEnd = dpf(DOT_GAP_HALF_DP)
-                },
-            )
-        }
-        pageIndex = clampSlide(pageIndex, providers.size)
-        pager.post { pager.scrollToPage(pageIndex) }
-        tick(nowMs)
-    }
-
-    /** 1 s tick — countdowns + G21 expiry flips on the meter rows. */
-    fun tick(nowMs: Long) {
-        for (r in rowRefs) {
-            val row = meterRow(r.window, nowMs)
-            Theme.setText(r.pct, row.usedText)
-            Theme.setText(r.pctSign, "%")
-            r.pctSign.setTextColor(row.levelColor)
-            Theme.setText(r.status, row.statusText)
-            r.status.setTextColor(row.statusColor)
-            r.dot.visibility = if (row.statusText.isEmpty()) GONE else VISIBLE
-            r.dot.background.setTint(row.statusColor)
-            Theme.setText(r.resets, row.resetsText)
-            r.meter.usedPercent = row.usedPercent.toFloat()
-            r.meter.levelColor = row.levelColor
-            r.meter.projectedPercent = row.projectedPercent?.toFloat()
-            r.meter.pacePercent = row.pacePercent?.toFloat()
-            r.meter.projectedHitsLimit = row.hitsLimit
-            Theme.setText(r.capLeft, row.captionLeft)
-            Theme.setText(r.capRight, row.captionRight)
-            r.capRight.setTextColor(row.captionRightColor)
+            row.fields = next
         }
     }
 
-    private fun slide(p: Provider, nowMs: Long, dimUpdated: Boolean): View {
+    /** Slide header/spend fields — text/colors only, no layout/structure. */
+    private fun bindCard(card: SlideCard, p: Provider, nowMs: Long, offline: Boolean) {
+        val status = providerLimitsStatus(p, nowMs)
+        // D1: staleness/offline dims only the "updated" marker (0.55),
+        // never the whole slide (root stays SLIDE_ROOT_ALPHA).
+        val next = slideFields(p, nowMs, offline || status.display != LimitsDisplay.OK)
+        val writes = slideWrites(card.fields, next)
+        if (writes.isEmpty()) return
+        for (w in writes) {
+            when (w) {
+                SlideWrite.NAME -> Theme.setText(card.nameText, next.name)
+                SlideWrite.PLAN -> {
+                    Theme.setText(card.planText, next.plan)
+                    card.planText.visibility = if (next.plan.isEmpty()) GONE else VISIBLE
+                }
+                SlideWrite.UPDATED_TEXT -> {
+                    Theme.setText(card.updatedText, next.updated)
+                    val vis = if (next.updated.isEmpty()) GONE else VISIBLE
+                    card.updatedText.visibility = vis
+                    card.updatedDot.visibility = vis
+                }
+                SlideWrite.UPDATED_DIM ->
+                    card.updatedText.alpha = if (next.updatedDim) UPDATED_TEXT_DIM else 1f
+                SlideWrite.TODAY -> Theme.setText(card.todayText, next.todayText)
+                SlideWrite.SEVEN -> Theme.setText(card.sevenText, next.sevenText)
+                SlideWrite.AVG_LINE -> Theme.setText(card.avgLine, next.avgLine)
+                SlideWrite.BAR_COSTS -> card.bars.dayCosts = next.bars.dayCosts
+                SlideWrite.BAR_ACCENT -> card.bars.accent = next.bars.accent
+                SlideWrite.BAR_LABELS -> card.bars.labels = next.bars.labels
+                SlideWrite.BAR_AVG_TEXT -> card.bars.avgText = next.bars.avgText
+                SlideWrite.BAR_TODAY_TEXT -> card.bars.todayText = next.bars.todayText
+            }
+        }
+        card.fields = next
+    }
+
+    /**
+     * F1: build one slide's VIEW STRUCTURE once (fields bind separately, so
+     * re-binding never rebuilds). Plan label + "updated" marker are always
+     * allocated and GONE when absent — presence is a field, not structure.
+     */
+    private fun createCard(p: Provider): SlideCard {
         val accent = Theme.providerAccent(p.id)
         val root = TintFrame(context).apply {
             tintColor = (accent and 0x00FFFFFF) or (TINT_ALPHA shl 24)
@@ -500,13 +830,50 @@ class LimitsView @JvmOverloads constructor(
             setPadding(dpf(SLIDE_PAD_H_DP), dpf(SLIDE_PAD_TOP_DP), dpf(SLIDE_PAD_H_DP), dpf(SLIDE_PAD_BOTTOM_DP))
         }
         // B5: header pinned at the top, body starts right under it.
-        column.addView(header(p, nowMs, dimUpdated), matchWrap())
+        val head = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dpf(HEADER_PAD_BOTTOM_DP))
+        }
+        val iconSize = dpf(ICON_DP)
+        head.addView(appIconView(context, p.displayName, 4), LayoutParams(iconSize, iconSize))
+        val nameText = text(SLIDE_TITLE_DP, Theme.TEXT, "", Type.w600()).apply {
+            letterSpacing = Type.LS_TITLE
+        }
+        head.addView(
+            nameText,
+            LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+                marginStart = dpf(HD_GAP_DP)
+            },
+        )
+        val planText = text(PLAN_DP, Theme.TEXT2, "").apply { visibility = GONE }
+        head.addView(
+            planText,
+            LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+                marginStart = dpf(HD_GAP_DP)
+            },
+        )
+        head.addView(View(context), LayoutParams(0, 0, 1f))
+        val updatedDot = dot(Theme.GREEN, 0.8f).apply { visibility = GONE }
+        head.addView(updatedDot, LayoutParams(dpf(DOT_ICON_DP), dpf(DOT_ICON_DP)))
+        // D1: the only dimmed element on the slide.
+        val updatedText = text(SPEND_LABEL_DP, Theme.TEXT3, "").apply { visibility = GONE }
+        head.addView(
+            updatedText,
+            LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+                marginStart = dpf(DOT_TEXT_GAP_DP)
+            },
+        )
+        column.addView(head, matchWrap())
+
         val body = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
+        // B3: rows are equal-weight units spaced evenly in the available height.
+        val limitColumn = LinearLayout(context).apply { orientation = VERTICAL }
         body.addView(
-            limitColumn(p),
+            limitColumn,
             LayoutParams(0, LayoutParams.MATCH_PARENT, 1.5f),
         )
         body.addView(
@@ -516,73 +883,56 @@ class LimitsView @JvmOverloads constructor(
                 marginStart = dpf(COL_GAP_DP)
             },
         )
-        body.addView(
-            spendColumn(p, nowMs),
-            LayoutParams(0, LayoutParams.MATCH_PARENT, 1f),
+        // Right column (~40%): spend pair, average line, 7-day bars.
+        val spend = LinearLayout(context).apply {
+            orientation = VERTICAL
+            setPadding(dpf(SPEND_PAD_START_DP), 0, 0, 0)
+        }
+        val pair = LinearLayout(context).apply { orientation = HORIZONTAL }
+        val todayText = spendValue(Theme.providerAccent(p.id))
+        val sevenText = spendValue(Theme.TEXT)
+        pair.addView(
+            spendCol("Today", todayText),
+            LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f),
         )
+        pair.addView(
+            spendCol("Last 7 days", sevenText),
+            LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dpf(PAIR_GAP_DP) },
+        )
+        spend.addView(pair, matchWrap())
+        // B11: one line, exactly "avg $x/day · today above/below avg", never wrapped.
+        val avgLine = text(AVG_LINE_DP, Theme.TEXT3, "").apply {
+            setPadding(0, dpf(AVG_PAD_TOP_DP), 0, dpf(AVG_PAD_BOTTOM_DP))
+        }
+        spend.addView(avgLine, matchWrap())
+        val bars = SpendBarsView(context)
+        // B10: chart (labels included) sits above the pager dots; pushed to the
+        // column bottom like the prototype `.fig { margin-top: auto }`.
+        spend.addView(View(context), LayoutParams(0, 0, 1f))
+        spend.addView(
+            bars,
+            LayoutParams(LayoutParams.MATCH_PARENT, dpf(BARS_H_DP)),
+        )
+        body.addView(spend, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
         column.addView(body, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         root.addView(column, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        return root
-    }
-
-    /** Slide header: icon, name, plan, "updated Xm ago" + green dot. */
-    private fun header(p: Provider, nowMs: Long, dimUpdated: Boolean): LinearLayout {
-        val row = LinearLayout(context).apply {
-            orientation = HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, dpf(HEADER_PAD_BOTTOM_DP))
-        }
-        val iconSize = dpf(ICON_DP)
-        row.addView(appIconView(context, p.displayName, 4), LayoutParams(iconSize, iconSize))
-        row.addView(
-            text(SLIDE_TITLE_DP, Theme.TEXT, p.displayName, Type.w600()).apply {
-                letterSpacing = Type.LS_TITLE
-            },
-            LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
-                marginStart = dpf(HD_GAP_DP)
-            },
+        return SlideCard(
+            id = p.id,
+            root = root,
+            nameText = nameText,
+            planText = planText,
+            updatedDot = updatedDot,
+            updatedText = updatedText,
+            todayText = todayText,
+            sevenText = sevenText,
+            avgLine = avgLine,
+            bars = bars,
+            limitColumn = limitColumn,
         )
-        if (!p.planLabel.isNullOrBlank()) {
-            row.addView(
-                text(PLAN_DP, Theme.TEXT2, p.planLabel),
-                LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
-                    marginStart = dpf(HD_GAP_DP)
-                },
-            )
-        }
-        row.addView(View(context), LayoutParams(0, 0, 1f))
-        val freshMs = limitsSource(p.sources)?.freshness?.lastSuccessAt?.let(Format::parseRfc3339)
-        if (freshMs != null) {
-            row.addView(dot(Theme.GREEN, 0.8f), LayoutParams(dpf(DOT_ICON_DP), dpf(DOT_ICON_DP)))
-            row.addView(
-                text(SPEND_LABEL_DP, Theme.TEXT3, "updated ${Format.ago(freshMs, nowMs)}").apply {
-                    // D1: the only dimmed element on the slide.
-                    if (dimUpdated) alpha = UPDATED_TEXT_DIM
-                },
-                LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
-                    marginStart = dpf(DOT_TEXT_GAP_DP)
-                },
-            )
-        }
-        return row
-    }
-
-    /**
-     * Left column (~60%): one meter row per limit window (all kinds).
-     * B3: rows are equal-weight units spaced evenly in the available height.
-     */
-    private fun limitColumn(p: Provider): LinearLayout {
-        val col = LinearLayout(context).apply {
-            orientation = VERTICAL
-        }
-        for (l in p.limits) {
-            col.addView(meterRowView(l), LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
-        }
-        return col
     }
 
     /** B3: one row = [big number] | [name · status · resets] / [meter] / [caption]. */
-    private fun meterRowView(l: LimitWindow): View {
+    private fun createMeterRow(id: String, l: LimitWindow): MeterRef {
         val row = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -656,77 +1006,69 @@ class LimitsView @JvmOverloads constructor(
             rest,
             LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dpf(PCT_TEXT_GAP_DP) },
         )
-        rowRefs.add(MeterRef(l, pct, pctSign, status, dot, resets, meter, capLeft, capRight))
-        return row
+        return MeterRef(id, row, pct, pctSign, status, dot, resets, meter, capLeft, capRight)
     }
 
-    /** Right column (~40%): spend pair, average line, 7-day bars. */
-    private fun spendColumn(p: Provider, nowMs: Long): View {
-        val col = LinearLayout(context).apply {
-            orientation = VERTICAL
-            setPadding(dpf(SPEND_PAD_START_DP), 0, 0, 0)
-        }
-        val pair = LinearLayout(context).apply { orientation = HORIZONTAL }
-        pair.addView(
-            spendCol("Today", costAmt(p.totals.today.costUsd), Theme.providerAccent(p.id)),
-            LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f),
-        )
-        pair.addView(
-            spendCol("Last 7 days", costAmt(p.totals.sevenDay.costUsd), Theme.TEXT),
-            LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dpf(PAIR_GAP_DP) },
-        )
-        col.addView(pair, matchWrap())
-
-        val chart = barChart(p.totals.dayCosts)
-        val avg = p.totals.dayCosts?.let { chart.avg } ?: (p.totals.sevenDay.costUsd?.div(7.0))
-        val today = p.totals.today.costUsd
-        // B11: one line, exactly "avg $x/day · today above/below avg", never wrapped.
-        col.addView(
-            text(AVG_LINE_DP, Theme.TEXT3, avgLineText(avg, today)).apply {
-                setPadding(0, dpf(AVG_PAD_TOP_DP), 0, dpf(AVG_PAD_BOTTOM_DP))
-            },
-            matchWrap(),
-        )
-
-        val bars = SpendBarsView(context).apply {
-            dayCosts = p.totals.dayCosts.orEmpty()
-            accent = Theme.providerAccent(p.id)
-            labels = dayLetters(nowMs)
-            avgText = avg?.let { "avg ${costAmt(it)}" } ?: ""
-            todayText = costAmt(today).takeIf { today != null } ?: ""
-        }
-        // B10: chart (labels included) sits above the pager dots; pushed to the
-        // column bottom like the prototype `.fig { margin-top: auto }`.
-        col.addView(View(context), LayoutParams(0, 0, 1f))
-        col.addView(
-            bars,
-            LayoutParams(LayoutParams.MATCH_PARENT, dpf(BARS_H_DP)),
-        )
-        return col
-    }
-
-    private fun spendCol(label: String, value: String, color: Int): LinearLayout {
+    private fun spendCol(label: String, value: TextView): LinearLayout {
         val col = LinearLayout(context).apply { orientation = VERTICAL }
         col.addView(text(SPEND_LABEL_DP, Theme.TEXT3, label), matchWrap())
-        col.addView(
-            text(SPEND_FIGURE_DP, color, value, Type.w200()).apply {
-                includeFontPadding = false
-                letterSpacing = Type.LS_FIGURE
-            },
-            matchWrap(),
-        )
+        col.addView(value, matchWrap())
         return col
     }
 
+    private fun spendValue(color: Int): TextView =
+        text(SPEND_FIGURE_DP, color, "", Type.w200()).apply {
+            includeFontPadding = false
+            letterSpacing = Type.LS_FIGURE
+        }
+
+    /**
+     * F10: dot row built once per structure change. The active dot is wider
+     * (reserved geometry keeps the gaps identical); steady-state tint is
+     * [Theme.ORANGE] active / [Theme.SECTION_RULE] inactive.
+     */
+    private fun buildDots(count: Int, page: Int) {
+        dots.removeAllViews()
+        activeDot = page
+        for (i in 0 until count) {
+            val dot = View(context).apply {
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(SessionPresentation.TILE_RADIUS_DP).toFloat()
+                    setColor(if (i == page) Theme.ORANGE else Theme.SECTION_RULE)
+                }
+                setOnClickListener {
+                    pageIndex = i
+                    pager.scrollToPage(i)
+                    updateDots()
+                }
+            }
+            val size = if (i == page) dpf(DOT_ACTIVE_W_DP) else dpf(DOT_DP)
+            dots.addView(
+                dot,
+                LayoutParams(size, dpf(DOT_DP)).apply {
+                    marginStart = dpf(DOT_GAP_HALF_DP)
+                    marginEnd = dpf(DOT_GAP_HALF_DP)
+                },
+            )
+        }
+    }
+
+    /** F10: retint/resize ONLY the old and the new active dots. */
     private fun updateDots() {
-        for (i in 0 until dots.childCount) {
-            val lp = dots.getChildAt(i).layoutParams
-            val w = if (i == pageIndex) dpf(DOT_ACTIVE_W_DP) else dpf(DOT_DP)
+        val new = pageIndex
+        val old = activeDot
+        if (old == new) return
+        activeDot = new
+        for (i in listOf(old, new)) {
+            if (i < 0 || i >= dots.childCount) continue
+            val v = dots.getChildAt(i)
+            val lp = v.layoutParams
+            val w = if (i == new) dpf(DOT_ACTIVE_W_DP) else dpf(DOT_DP)
             if (lp.width != w) {
                 lp.width = w
-                dots.getChildAt(i).layoutParams = lp
+                v.layoutParams = lp
             }
-            dots.getChildAt(i).background.setTint(if (i == pageIndex) Theme.ORANGE else Theme.SECTION_RULE)
+            v.background.setTint(if (i == new) Theme.ORANGE else Theme.SECTION_RULE)
         }
     }
 

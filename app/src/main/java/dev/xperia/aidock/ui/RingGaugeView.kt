@@ -4,6 +4,9 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
@@ -134,6 +137,9 @@ class RingGaugeView @JvmOverloads constructor(
  * and flings. It consumes all horizontal gestures itself (a horizontal swipe
  * never reaches the slides' taps); vertical drags pass to the pages. The
  * nearest page is reported while swiping so the dots track the finger.
+ * F10: child widths apply only on a width/membership change, exactly ONE
+ * settle callback is ever armed (scroll changes never remove/re-enqueue it),
+ * and a page restore never interrupts a drag.
  */
 class SnapPager @JvmOverloads constructor(
     context: Context,
@@ -149,8 +155,32 @@ class SnapPager @JvmOverloads constructor(
     private var dragging = false
     private var flung = false
 
-    private val settle = Runnable {
+    /** F10: child widths applied (reapplied only on width/membership change). */
+    private var appliedChildWidth = 0
+    private var membershipDirty = true
+
+    /** F10: page restore deferred to the next layout (never a posted jump). */
+    private var pendingScrollSync = false
+
+    /** F10: ONE idle-settle operation. */
+    private var settlePending = false
+    private var lastScrollMs = 0L
+
+    // Main-looper handler (not View.post): the settle must stay a plain
+    // main-looper message even while the pager is not attached.
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    private val settle: Runnable = Runnable {
+        settlePending = false
         if (dragging || pageWidth <= 0) return@Runnable
+        // Still moving (fling/animation): keep the ONE settle armed for the
+        // remainder of the quiet period instead of re-enqueueing per scroll.
+        val quiet = SystemClock.uptimeMillis() - lastScrollMs
+        if (quiet < SETTLE_MS) {
+            settlePending = true
+            mainHandler.postDelayed(settle, SETTLE_MS - quiet)
+            return@Runnable
+        }
         val page = nearestPage()
         smoothScrollTo(page * pageWidth, 0)
         notifyPage(page)
@@ -167,6 +197,7 @@ class SnapPager @JvmOverloads constructor(
 
     fun clearCards() {
         inner.removeAllViews()
+        membershipDirty = true
     }
 
     fun addCard(v: View) {
@@ -177,21 +208,27 @@ class SnapPager @JvmOverloads constructor(
                 LinearLayout.LayoutParams.MATCH_PARENT,
             ),
         )
+        membershipDirty = true
     }
 
     fun pageCount(): Int = inner.childCount
 
-    /** Jump/settle to a page (clamped) without animation drift. */
+    /**
+     * Jump to a page (clamped) without animation drift. F10: never scrolls
+     * under a finger — during a drag the page is only recorded; before the
+     * first measure the restore lands with the next layout (no posted jump).
+     */
     fun scrollToPage(page: Int) {
-        removeCallbacks(settle)
-        if (pageWidth > 0) {
-            val p = clampSlide(page, inner.childCount)
-            currentPage = p
-            scrollTo(p * pageWidth, 0)
-            onPageChanged?.invoke(p)
-        } else {
-            currentPage = clampSlide(page, inner.childCount)
-            post(settle)
+        cancelSettle()
+        val p = clampSlide(page, inner.childCount)
+        currentPage = p
+        when {
+            dragging -> onPageChanged?.invoke(p)
+            pageWidth > 0 -> {
+                scrollTo(p * pageWidth, 0)
+                onPageChanged?.invoke(p)
+            }
+            else -> pendingScrollSync = true
         }
     }
 
@@ -207,18 +244,35 @@ class SnapPager @JvmOverloads constructor(
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
-        if (w > 0 && inner.childCount > 0) {
+        // F10: rewrite child widths only on a real width or membership change.
+        if (w > 0 && inner.childCount > 0 && (membershipDirty || w != appliedChildWidth)) {
+            if (w != appliedChildWidth) pendingScrollSync = true
+            membershipDirty = false
+            appliedChildWidth = w
+            pageWidth = w
             for (i in 0 until inner.childCount) {
                 (inner.getChildAt(i).layoutParams as LinearLayout.LayoutParams).width = w
             }
-            pageWidth = w
         }
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        super.onLayout(changed, l, t, r, b)
+        // F10: restore the page in-layout (children now sized) — instant, and
+        // only for a width/membership change or a pre-measure scrollToPage.
+        if (pendingScrollSync && !dragging && pageWidth > 0) {
+            pendingScrollSync = false
+            val p = clampSlide(currentPage, inner.childCount)
+            scrollTo(p * pageWidth, 0)
+            onPageChanged?.invoke(p)
+        }
     }
 
     override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
         super.onScrollChanged(l, t, oldl, oldt)
         if (pageWidth > 0 && l != oldl) {
+            lastScrollMs = SystemClock.uptimeMillis()
             notifyPage(nearestPage())
             scheduleSettle()
         }
@@ -234,7 +288,7 @@ class SnapPager @JvmOverloads constructor(
             MotionEvent.ACTION_DOWN -> {
                 dragging = true
                 flung = false
-                removeCallbacks(settle)
+                cancelSettle()
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 dragging = false
@@ -246,10 +300,23 @@ class SnapPager @JvmOverloads constructor(
         return super.onTouchEvent(ev)
     }
 
+    /** F10: arm the ONE settle if none is pending (never remove + re-enqueue). */
     private fun scheduleSettle() {
-        removeCallbacks(settle)
-        postDelayed(settle, SETTLE_MS)
+        if (settlePending) return
+        settlePending = true
+        mainHandler.postDelayed(settle, SETTLE_MS)
     }
+
+    private fun cancelSettle() {
+        if (!settlePending) return
+        mainHandler.removeCallbacks(settle)
+        settlePending = false
+    }
+
+    // ------------------------------------------------- test hooks (same module)
+
+    internal fun isSettlePending(): Boolean = settlePending
+    internal fun currentPageIndex(): Int = currentPage
 
     private companion object {
         /** Quiet period after the last scroll change before snapping. */
