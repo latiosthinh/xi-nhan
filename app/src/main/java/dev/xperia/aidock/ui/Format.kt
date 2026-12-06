@@ -45,6 +45,71 @@ object Format {
         return parsed
     }
 
+    // ------------------------------------------------ F11 display boundaries
+    // ms until the rendered label's text would next change (tick scheduling);
+    // the tick sleeps to the earliest boundary instead of waking every second.
+
+    /**
+     * [ago] boundary: "just now" (< 60 s) flips at 60 s, "Nm ago" at minute
+     * marks of the age, "Nh ago" at hour marks, "Nd ago" at day marks.
+     * Past boundary (negative age) clamps to age 0 and returns 60 s — at
+     * least one normal tick step (>= [SessionPresentation.MIN_TICK_MS]),
+     * never 0/1. The caller clamps the composed delay anyway. Labels are
+     * unaffected.
+     */
+    fun agoChangeMs(ageMs: Long): Long {
+        val a = ageMs.coerceAtLeast(0L)
+        return when {
+            a < 60_000L -> 60_000L - a
+            a < 3_600_000L -> 60_000L - a % 60_000L
+            a < 86_400_000L -> 3_600_000L - a % 3_600_000L
+            else -> 86_400_000L - a % 86_400_000L
+        }
+    }
+
+    /**
+     * Countdown boundary of [remainingMs] at displayed precision ("2d 4h"
+     * hour marks / "1h 23m" minute marks / second marks below an hour) plus
+     * the expiry instant itself (the flip to "now"/"reset").
+     * Past/expired boundary ([remainingMs] <= 0) returns 1 s — at least one
+     * normal tick step (>= [SessionPresentation.MIN_TICK_MS]), never 0/1.
+     * The caller clamps the composed delay anyway. Labels are unaffected.
+     */
+    fun countdownChangeMs(remainingMs: Long): Long {
+        if (remainingMs <= 0) return 1_000L
+        val step = when {
+            remainingMs >= 86_400_000L -> 3_600_000L
+            remainingMs >= 3_600_000L -> 60_000L
+            else -> 1_000L
+        }
+        val toBoundary = remainingMs % step
+        return minOf(remainingMs, if (toBoundary == 0L) step else toBoundary)
+    }
+
+    /**
+     * [compactDuration] boundary: second marks below an hour, minute marks above.
+     * Past boundary (negative elapsed) clamps to 0 and returns 1 s — at
+     * least one normal tick step (>= [SessionPresentation.MIN_TICK_MS]),
+     * never 0/1. The caller clamps the composed delay anyway. Labels are
+     * unaffected.
+     */
+    fun compactDurationChangeMs(elapsedMs: Long): Long {
+        val e = elapsedMs.coerceAtLeast(0L)
+        return if (e < 3_600_000L) 1_000L - e % 1_000L else 60_000L - e % 60_000L
+    }
+
+    /**
+     * [compactRemaining] boundary: minute marks plus the expiry instant.
+     * Past/expired boundary ([remainingMs] <= 0) returns 1 s — at least one
+     * normal tick step (>= [SessionPresentation.MIN_TICK_MS]), never 0/1.
+     * The caller clamps the composed delay anyway. Labels are unaffected.
+     */
+    fun compactRemainingChangeMs(remainingMs: Long): Long {
+        if (remainingMs <= 0) return 1_000L
+        val toBoundary = remainingMs % 60_000L
+        return minOf(remainingMs, if (toBoundary == 0L) 60_000L else toBoundary)
+    }
+
     private val hhmmPattern: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
     /** Wall-clock "HH:mm" of [epochMs] in [zone]; defaults to the device's zone. */

@@ -10,11 +10,9 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.RectF
-import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
-import android.os.Build
 import android.text.TextUtils
 import android.util.AttributeSet
 import android.util.TypedValue
@@ -225,8 +223,9 @@ object TileGeometry {
  * G13 tile chrome: interpolates over ~120 ms between the unselected look
  * (1 dp #1F232A border, #131519 fill) and the selected look (1.5 dp #D97757
  * border, #211C1B fill, the 3 dp #D97757 left bar inset 14 dp top/bottom with
- * 0 2 2 0 dp corners). The 3 dp orange glow ring is drawn by the grid and the
- * soft drop shadow (0 6dp 18dp rgba(0,0,0,.45)) by the tile elevation.
+ * 0 2 2 0 dp corners). The 3 dp orange glow ring is drawn by the cell's own
+ * foreground ([GlowRingDrawable]) and the soft drop shadow (0 6dp 18dp
+ * rgba(0,0,0,.45)) by the tile elevation.
  */
 class TileChromeDrawable(
     private val density: Float,
@@ -247,6 +246,12 @@ class TileChromeDrawable(
     private val barPath = Path()
     private val rect = RectF()
 
+    // F9: the bar rect and radii array are allocated ONCE — the old draw
+    // path allocated both on every blend frame.
+    private val barRect = RectF()
+    private val barRadii =
+        floatArrayOf(0f, 0f, barRadiusPx, barRadiusPx, barRadiusPx, barRadiusPx, 0f, 0f)
+
     override fun draw(canvas: Canvas) {
         val f = fraction
         val strokeW = lerp(1f, 1.5f, f) * density
@@ -266,16 +271,12 @@ class TileChromeDrawable(
             paint.style = Paint.Style.FILL
             paint.color = Theme.ORANGE
             paint.alpha = (255 * f).toInt()
-            val bar = RectF(
+            barRect.set(
                 bounds.left.toFloat(), bounds.top + barInsetPx,
                 bounds.left + barWidthPx, bounds.bottom - barInsetPx,
             )
             barPath.reset()
-            barPath.addRoundRect(
-                bar,
-                floatArrayOf(0f, 0f, barRadiusPx, barRadiusPx, barRadiusPx, barRadiusPx, 0f, 0f),
-                Path.Direction.CW,
-            )
+            barPath.addRoundRect(barRect, barRadii, Path.Direction.CW)
             canvas.drawPath(barPath, paint)
         }
     }
@@ -299,6 +300,55 @@ class TileChromeDrawable(
         lerp(Color.blue(a).toFloat(), Color.blue(b).toFloat(), f).toInt(),
     )
 }
+
+/**
+ * F9: the G13 selection glow ring, drawn as the CELL's own foreground at the
+ * same inset and z-order the grid-level pass used (inside the cell rect, over
+ * the tile content). A fraction change therefore dirties ONLY its cell — the
+ * old grid-[Canvas.invalidate] pass re-traversed every cell per blend frame.
+ */
+class GlowRingDrawable(
+    private val strokePx: Float,
+    private val color: Int,
+    private val alphaScale: Float,
+    private val radiusPx: Float,
+) : Drawable() {
+
+    /** 0 = no ring, 1 = full ring (blends with the chrome fraction). */
+    var fraction: Float = 0f
+        set(value) {
+            field = value.coerceIn(0f, 1f)
+            invalidateSelf()
+        }
+
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+
+    override fun draw(canvas: Canvas) {
+        val f = fraction
+        if (f <= 0f) return
+        paint.strokeWidth = strokePx
+        paint.color = color
+        paint.alpha = (255 * alphaScale * f).toInt()
+        val grow = strokePx / 2f
+        val radius = (radiusPx - grow).coerceAtLeast(0f)
+        canvas.drawRoundRect(
+            bounds.left + grow, bounds.top + grow, bounds.right - grow, bounds.bottom - grow,
+            radius, radius, paint,
+        )
+    }
+
+    override fun setAlpha(alpha: Int) = Unit
+    override fun setColorFilter(colorFilter: ColorFilter?) = Unit
+    override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+}
+
+/**
+ * F9: which visible grid slots must rebind to show [next] over [prev] — a
+ * slot is dirty when its bound model differs. An identical page rebinds
+ * NOTHING; a selection move dirties exactly the old and the new tile.
+ */
+fun dirtySlots(prev: List<Any?>, next: List<Any?>): Set<Int> =
+    next.indices.filterTo(HashSet()) { prev.getOrNull(it) != next[it] }
 
 /**
  * Chevrons for the level-header back button (13 dp, stroke 2.2) and the G23
@@ -495,6 +545,20 @@ class SessionsGlyphDrawable(
 }
 
 /**
+ * F7: one reused chip slot — icon (or dot) + text. A chip group is never
+ * replaced; slots are added/dropped at the tail and the fields of kept slots
+ * are updated in place.
+ */
+private class ChipSlot(
+    val root: LinearLayout,
+    val icon: StateIconView,
+    val dot: View,
+    val text: TextView,
+) {
+    var dotColor: Int? = null
+}
+
+/**
  * Minimal wrap flow for the tile count chips (dot + 12 dp text): 10 dp across,
  * 2 dp between wrapped lines (v6 `gap: 2px 10px`). ponytail: greedy single-
  * pass wrap is enough for <= 4 short chips in a 110 dp column; a real flexbox
@@ -503,6 +567,9 @@ class SessionsGlyphDrawable(
 private class TileChipFlow(context: Context) : ViewGroup(context) {
     private val hGap = Theme.dp(TileGeometry.CHIP_COL_GAP_DP, this)
     private val vGap = Theme.dp(TileGeometry.CHIP_ROW_GAP_DP, this)
+
+    /** F7: reused chip slots (see [ChipSlot]). */
+    val chipSlots = ArrayList<ChipSlot>()
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val maxW = MeasureSpec.getSize(widthMeasureSpec)
@@ -561,7 +628,8 @@ private class TileChipFlow(context: Context) : ViewGroup(context) {
  * the text column starts at 62 dp above it (z 1, G16: never shares a layer
  * with the animated creature). A tile tap reports the tapped [Tile] (the
  * caller only selects); the selected tile gets the orange chrome (see
- * [TileChromeDrawable], the glow in [dispatchDraw] and the ~120 ms
+ * [TileChromeDrawable], the glow in the cell foreground ([GlowRingDrawable])
+ * and the ~120 ms
  * [animateChrome]). A horizontal swipe (G23 v45: right = next page) changes
  * the page via [onSwipe].
  */
@@ -590,6 +658,13 @@ class SessionGridView @JvmOverloads constructor(
             barWidthPx = dp(SessionPresentation.SELECTED_BAR_DP).toFloat(),
             barInsetPx = dp(SessionPresentation.SELECTED_BAR_INSET_DP).toFloat(),
             barRadiusPx = dp(SessionPresentation.SELECTED_BAR_RADIUS_DP).toFloat(),
+        )
+        /** F9: the selection glow ring lives in the cell's own foreground. */
+        val ring = GlowRingDrawable(
+            strokePx = dp(SessionPresentation.SELECTED_GLOW_DP).toFloat(),
+            color = Theme.ORANGE,
+            alphaScale = SessionPresentation.SELECTED_GLOW_ALPHA,
+            radiusPx = dp(SessionPresentation.TILE_RADIUS_DP).toFloat(),
         )
         val pagerChrome = GradientDrawable()
         /** G19 v6 isActions container: 2 dp #D97757, #211C1B, radius 6, no shadow. */
@@ -639,10 +714,10 @@ class SessionGridView @JvmOverloads constructor(
         var bound: Any? = null // Tile or Pager
         var mode: Int? = null // MODE_TILE / MODE_PAGER / MODE_EMPTY
         var chipsSig: String? = null
+        var dotsSig: String? = null
         var pagerSig: String? = null // prev/next half labels
         var chromeSelected: Boolean? = null
         var chromeAnim: ValueAnimator? = null
-        var glowF = 0f
         var desc: String? = null
         var pinned: Boolean? = null
         var agoShown: Boolean? = null
@@ -655,7 +730,6 @@ class SessionGridView @JvmOverloads constructor(
 
     private val cells = ArrayList<Cell>()
     private val gapPx = dp(TileGeometry.GRID_GAP_DP)
-    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     /** G23 v45: swipe fires at 24 dp of horizontal travel (was touchSlop). */
     private val swipeThresholdPx = dp(SessionPresentation.SWIPE_THRESHOLD_DP)
     private var downX = 0f
@@ -667,6 +741,8 @@ class SessionGridView @JvmOverloads constructor(
     /**
      * Binds one level/page through the G23 slot plan: tiles first, blanks
      * before the pinned pager (grid slot 8) on a short last page, pager last.
+     * F9: the visible slot models are diffed first — an unchanged slot never
+     * rebinds (a selection move dirties just the two cells it touches).
      */
     fun bind(model: GridModel) {
         val plan = SessionPresentation.slotPlan(model.tiles.size, model.pager != null)
@@ -677,23 +753,60 @@ class SessionGridView @JvmOverloads constructor(
         }
         // G19: only home-level project tiles open the action row.
         val homeLevel = model.level == SessionPresentation.GridLevel.Projects
+        val alpha = if (model.dimmed) OFFLINE_TILE_ALPHA else 1f
+        // F9: one model per visible slot (Tile / Pager / blank) for the diff.
+        val next = ArrayList<Any?>(plan.size)
         var tileAt = 0
+        for (p in plan) {
+            next.add(
+                when (p) {
+                    SessionPresentation.Slot.TILE -> model.tiles[tileAt++]
+                    SessionPresentation.Slot.EMPTY -> null
+                    SessionPresentation.Slot.PAGER -> model.pager!!
+                },
+            )
+        }
+        val dirty = dirtySlots(cells.map { it.bound }, next)
         for (i in cells.indices) {
             val cell = cells[i]
             if (i >= plan.size) {
-                cell.root.visibility = GONE
+                if (cell.root.visibility != GONE) cell.root.visibility = GONE
                 cell.bound = null // stale Tile/Pager must not leak (actions rect)
                 continue
             }
-            cell.root.visibility = VISIBLE
+            if (cell.root.visibility != VISIBLE) cell.root.visibility = VISIBLE
             // G16: alpha only when the tile is offline (the 0.6 dim).
-            val alpha = if (model.dimmed) OFFLINE_TILE_ALPHA else 1f
             if (cell.root.alpha != alpha) cell.root.alpha = alpha
-            when (plan[i]) {
-                SessionPresentation.Slot.TILE -> bindTile(cell, model.tiles[tileAt++], homeLevel)
-                SessionPresentation.Slot.EMPTY -> bindEmpty(cell)
-                SessionPresentation.Slot.PAGER -> bindPager(cell, model.pager!!)
+            // F9: skip unchanged slots — but never skip a cell whose MODE does
+            // not match the slot kind (a fresh blank cell must still go dark).
+            val targetMode = when (plan[i]) {
+                SessionPresentation.Slot.TILE -> MODE_TILE
+                SessionPresentation.Slot.EMPTY -> MODE_EMPTY
+                SessionPresentation.Slot.PAGER -> MODE_PAGER
             }
+            if (i !in dirty && cell.mode == targetMode) continue
+            @Suppress("UNCHECKED_CAST")
+            when (plan[i]) {
+                SessionPresentation.Slot.TILE -> bindTile(cell, next[i] as Tile, homeLevel)
+                SessionPresentation.Slot.EMPTY -> bindEmpty(cell)
+                SessionPresentation.Slot.PAGER -> bindPager(cell, next[i] as Pager)
+            }
+        }
+    }
+
+    /**
+     * F2: the tick's time-label pass — writes the visible tiles' age labels
+     * only (no structural bind, no chips, no chrome).
+     */
+    fun refreshAgo(agos: Map<String, String>) {
+        for (cell in cells) {
+            if (cell.mode != MODE_TILE) continue
+            val t = cell.bound as? Tile ?: continue
+            if (!t.showAgo) continue
+            val a = agos[t.key] ?: continue
+            if (t.ago == a) continue
+            Theme.setText(cell.ago, a)
+            cell.bound = t.copy(ago = a) // keep the F9 diff base honest
         }
     }
 
@@ -711,9 +824,9 @@ class SessionGridView @JvmOverloads constructor(
             cell.actionsShown = null
             cell.actionSig = null
             cell.chromeSelected = null
-            cell.glowF = 0f
+            // F9: ring/elevation resets dirty the cell only (no grid invalidate).
+            cell.ring.fraction = 0f
             cell.root.elevation = 0f
-            invalidate()
         }
         if (cell.desc != null) {
             cell.desc = null
@@ -764,9 +877,9 @@ class SessionGridView @JvmOverloads constructor(
                 cell.pinned = null // the restore path re-applies the glyph
                 cell.chromeSelected = null
                 cell.tileChrome.fraction = 1f // the tile stays selected underneath
-                cell.glowF = 1f
+                // F9: the glow is the cell foreground — no grid invalidate.
+                cell.ring.fraction = 1f
                 cell.root.elevation = 0f // v6 isActions: glow only, no shadow
-                invalidate()
             }
             bindActionRow(cell, t, actions)
             return
@@ -779,7 +892,6 @@ class SessionGridView @JvmOverloads constructor(
             cell.root.background = cell.tileChrome
             cell.pinned = null
             cell.chromeSelected = null // re-animate the selection chrome
-            invalidate()
         }
         Theme.setText(cell.title, t.title)
         if (cell.agoShown != t.showAgo) {
@@ -840,75 +952,110 @@ class SessionGridView @JvmOverloads constructor(
     }
 
     /**
-     * Chips are rebuilt only when the model signature changes. U2: icon chips
-     * render the animated state glyph + count (tile state chips: glyph alone);
-     * word chips keep the dot + text look.
+     * Chips are updated in place (F7): the signature keeps unchanged groups to
+     * zero writes and a changed group REUSES its slots — fields update one by
+     * one instead of rebuilding the whole group. U2: icon chips render the
+     * animated state glyph + count (tile state chips: glyph alone); word chips
+     * keep the dot + text look.
      */
     private fun setChips(cell: Cell, chips: List<RailChip>) {
         val sig = chips.joinToString("|") { "${it.text}/${it.color}/${it.weight}/${it.icon}/${it.desc}" }
         if (cell.chipsSig == sig) return
         cell.chipsSig = sig
-        cell.chipsFlow.removeAllViews()
-        for (c in chips) {
-            val chip = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            if (c.icon != null) {
-                chip.addView(
-                    StateIconView(context, c.icon, c.color, desc = c.desc, sizeDp = 12),
-                    LinearLayout.LayoutParams(dp(12), dp(12)),
-                )
-            } else {
-                chip.addView(
-                    View(context).apply {
-                        background = GradientDrawable().apply {
-                            shape = GradientDrawable.OVAL
-                            setColor(c.color)
-                        }
-                    },
-                    LinearLayout.LayoutParams(dp(TileGeometry.CHIP_DOT_DP), dp(TileGeometry.CHIP_DOT_DP)),
-                )
-            }
-            if (c.text.isNotEmpty()) {
-                chip.addView(
-                    TextView(context).apply {
-                        setTextSize(TypedValue.COMPLEX_UNIT_DIP, TileGeometry.CHIP_TEXT_DP)
-                        setTextColor(c.color)
-                        typeface = if (c.weight >= 700) weight700() else weight600()
-                        maxLines = 1
-                        includeFontPadding = false
-                        fontFeatureSettings = "tnum"
-                        this.text = c.text
-                    },
-                    LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.WRAP_CONTENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT,
-                    ).apply { marginStart = dp(TileGeometry.CHIP_DOT_GAP_DP) },
-                )
-            }
-            cell.chipsFlow.addView(
-                chip,
+        val flow = cell.chipsFlow
+        val slots = flow.chipSlots
+        while (slots.size > chips.size) {
+            flow.removeView(slots.removeAt(slots.size - 1).root)
+        }
+        while (slots.size < chips.size) {
+            val slot = chipSlot(sizeDp = 12, textSizeDp = TileGeometry.CHIP_TEXT_DP)
+            slots.add(slot)
+            flow.addView(
+                slot.root,
                 ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                 ),
             )
         }
+        for ((i, c) in chips.withIndex()) updateChipSlot(slots[i], c)
     }
 
-    /** G13: ~120 ms blend of border/fill/bar plus the glow ring and shadow. */
+    /** One tile chip slot: 12 dp glyph / 7 dp dot / 12 dp text (5 dp gap). */
+    private fun chipSlot(sizeDp: Int, textSizeDp: Float): ChipSlot {
+        val icon = StateIconView(context, StateIcon.IDLE, sizeDp = sizeDp)
+        val dot = View(context).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.TRANSPARENT)
+            }
+        }
+        val text = TextView(context).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, textSizeDp)
+            maxLines = 1
+            includeFontPadding = false
+            fontFeatureSettings = "tnum"
+        }
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(icon, LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)))
+            addView(
+                dot,
+                LinearLayout.LayoutParams(dp(TileGeometry.CHIP_DOT_DP), dp(TileGeometry.CHIP_DOT_DP)),
+            )
+            addView(
+                text,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { marginStart = dp(TileGeometry.CHIP_DOT_GAP_DP) },
+            )
+        }
+        return ChipSlot(root, icon, dot, text)
+    }
+
+    /** F7: per-field slot update — no view is recreated. */
+    private fun updateChipSlot(slot: ChipSlot, c: RailChip) {
+        val icon = c.icon
+        if (icon != null) {
+            if (slot.icon.visibility != VISIBLE) slot.icon.visibility = VISIBLE
+            if (slot.dot.visibility != GONE) slot.dot.visibility = GONE
+            slot.icon.icon = icon
+            slot.icon.color = c.color
+            slot.icon.desc = c.desc
+        } else {
+            if (slot.icon.visibility != GONE) slot.icon.visibility = GONE
+            if (slot.dot.visibility != VISIBLE) slot.dot.visibility = VISIBLE
+            if (slot.dotColor != c.color) {
+                slot.dotColor = c.color
+                (slot.dot.background as? GradientDrawable)?.setColor(c.color)
+            }
+        }
+        if (c.text.isNotEmpty()) {
+            if (slot.text.visibility != VISIBLE) slot.text.visibility = VISIBLE
+            Theme.setText(slot.text, c.text)
+            if (slot.text.currentTextColor != c.color) slot.text.setTextColor(c.color)
+            val tf = if (c.weight >= 500) Type.w500() else Type.w400()
+            if (slot.text.typeface != tf) slot.text.typeface = tf
+        } else if (slot.text.visibility != GONE) {
+            slot.text.visibility = GONE
+        }
+    }
+
+    /**
+     * G13: ~120 ms blend of border/fill/bar plus the glow ring and shadow.
+     * F9: the blend steps dirty ONLY this cell — the ring lives in the cell
+     * foreground and the chrome in its background (no grid invalidate).
+     */
     private fun animateChrome(cell: Cell, selected: Boolean) {
         cell.chromeAnim?.cancel()
         val from = cell.tileChrome.fraction
         val to = if (selected) 1f else 0f
         if (from == to) {
             // Rebind shortcut (perf U7): nothing to animate - never touch the
-            // elevation or invalidate the grid when the chrome already matches.
-            if (cell.glowF != to) {
-                cell.glowF = to
-                invalidate()
-            }
+            // elevation or the ring when the chrome already matches.
+            if (cell.ring.fraction != to) cell.ring.fraction = to
             val elevation = to * dp(SHADOW_ELEV_DP)
             if (cell.root.elevation != elevation) cell.root.elevation = elevation
             return
@@ -918,38 +1065,18 @@ class SessionGridView @JvmOverloads constructor(
             addUpdateListener { a ->
                 val f = a.animatedValue as Float
                 cell.tileChrome.fraction = f
-                cell.glowF = f
+                cell.ring.fraction = f
                 cell.root.elevation = f * dp(SHADOW_ELEV_DP)
-                invalidate()
             }
         }
         cell.chromeAnim = anim
         anim.start()
     }
 
-    /**
-     * G13: 3 dp glow ring (#D97757 at 22% alpha) around selected tiles and the
-     * G19 action row. G22: drawn INSIDE the cell rect (rect inset by half the
-     * ring width, all four sides) - the grid parent clips anything outside a
-     * right-column cell, which cut the ring off at the grid edge. The outer
-     * stroke edge lands on the cell rect with the tile's corner radius.
-     */
-    override fun dispatchDraw(canvas: Canvas) {
-        super.dispatchDraw(canvas)
-        for (cell in cells) {
-            if (cell.root.visibility != VISIBLE || cell.glowF <= 0f) continue
-            val r = cell.root
-            glowPaint.strokeWidth = dp(SessionPresentation.SELECTED_GLOW_DP).toFloat()
-            glowPaint.color = Theme.ORANGE
-            glowPaint.alpha = (255 * SessionPresentation.SELECTED_GLOW_ALPHA * cell.glowF).toInt()
-            val grow = glowPaint.strokeWidth / 2f
-            val radius = (dp(SessionPresentation.TILE_RADIUS_DP).toFloat() - grow).coerceAtLeast(0f)
-            canvas.drawRoundRect(
-                r.left + grow, r.top + grow, r.right - grow, r.bottom - grow,
-                radius, radius, glowPaint,
-            )
-        }
-    }
+    // F9: the G13 glow ring is no longer painted here (the old pass walked
+    // every cell on each blend frame). It lives in the cell's own foreground
+    // ([GlowRingDrawable]) at the same inset — inside the cell rect, G22 —
+    // and the same z-order (over the tile content).
 
     private fun bindPager(cell: Cell, p: Pager) {
         cell.bound = p
@@ -968,9 +1095,8 @@ class SessionGridView @JvmOverloads constructor(
             cell.actionsRow.visibility = GONE
             cell.actionsShown = null
             cell.actionSig = null
-            cell.glowF = 0f
+            cell.ring.fraction = 0f
             cell.root.elevation = 0f
-            invalidate()
         }
         Theme.setText(cell.pagerCount, p.count)
         setDots(cell, p)
@@ -989,8 +1115,8 @@ class SessionGridView @JvmOverloads constructor(
     /** v6 pager dots: 4 dp tall, radius 2 dp, gap 4; 16 dp #D97757 current, 6 dp #2E333B. */
     private fun setDots(cell: Cell, p: Pager) {
         val sig = p.dots.joinToString("|") { "${it.widthDp}/${it.color}" }
-        if (cell.chipsSig == sig) return
-        cell.chipsSig = sig
+        if (cell.dotsSig == sig) return
+        cell.dotsSig = sig
         cell.pagerDots.removeAllViews()
         for ((i, d) in p.dots.withIndex()) {
             cell.pagerDots.addView(
@@ -1017,6 +1143,9 @@ class SessionGridView @JvmOverloads constructor(
     private fun buildCell(): Cell {
         val c = Cell()
         c.root.background = c.tileChrome
+        // F9: the selection ring rides the cell foreground (same inset/z as the
+        // old grid-level pass) so blend frames dirty this cell only.
+        c.root.foreground = c.ring
         c.root.clipToOutline = true
 
         // G20: creature box = 60 dp x full tile height at the left edge; the
@@ -1037,8 +1166,8 @@ class SessionGridView @JvmOverloads constructor(
         c.title.setTextColor(Theme.NAME)
         c.title.maxLines = 1
         c.title.ellipsize = TextUtils.TruncateAt.END
-        c.title.typeface = weight600()
-        c.title.letterSpacing = NAME_LETTER_SPACING_EM
+        c.title.typeface = Type.w500()
+        c.title.letterSpacing = Type.LS_NAME
 
         c.ago.setTextSize(TypedValue.COMPLEX_UNIT_DIP, TileGeometry.AGO_DP)
         c.ago.setTextColor(Theme.TEXT3)
@@ -1186,7 +1315,7 @@ class SessionGridView @JvmOverloads constructor(
             )
             label.setTextSize(TypedValue.COMPLEX_UNIT_DIP, TileGeometry.ACTION_LABEL_DP)
             label.setTextColor(Theme.TEXT_X)
-            label.typeface = weight500()
+            label.typeface = Type.w400()
             label.maxLines = 1
             label.includeFontPadding = false
             label.text = text
@@ -1279,7 +1408,7 @@ class SessionGridView @JvmOverloads constructor(
 
         c.pagerCount.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f)
         c.pagerCount.setTextColor(Theme.TEXT)
-        c.pagerCount.typeface = weight600()
+        c.pagerCount.typeface = Type.w400()
         c.pagerCount.maxLines = 1
         c.pagerCount.includeFontPadding = false
         c.pagerCount.fontFeatureSettings = "tnum"
@@ -1409,19 +1538,6 @@ class SessionGridView @JvmOverloads constructor(
         }
     }
 
-    // ponytail: weight 600 is exact on API 28+; API 26-27 renders 700 -
-    // drop the fallback at minSdk 28.
-    private fun weight600(): Typeface =
-        if (Build.VERSION.SDK_INT >= 28) Typeface.create(Typeface.DEFAULT, 600, false)
-        else Typeface.DEFAULT_BOLD
-
-    // ponytail: weight 500 (medium) has no pre-28 fallback - renders regular on API 26-27.
-    private fun weight500(): Typeface =
-        if (Build.VERSION.SDK_INT >= 28) Typeface.create(Typeface.DEFAULT, 500, false)
-        else Typeface.DEFAULT
-
-    private fun weight700(): Typeface = Typeface.DEFAULT_BOLD
-
     private companion object {
         const val MODE_TILE = 0
         const val MODE_PAGER = 1
@@ -1434,9 +1550,6 @@ class SessionGridView @JvmOverloads constructor(
 
         /** G13 selected-tile soft drop shadow (view elevation, px = dp*6). */
         const val SHADOW_ELEV_DP = 6
-
-        /** G15 name letter spacing (-0.005em). */
-        const val NAME_LETTER_SPACING_EM = -0.005f
 
         /** G19 action-row pin icon stroke (v6: #ECEEF1 width 1.4). */
         const val ACTION_PIN_STROKE_DP = 1.4f

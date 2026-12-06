@@ -10,7 +10,14 @@ from typing import Any, Callable
 
 from agent.background import BgScanner, wire_bg
 from agent.claude_limits import NO_TURN_ERROR
-from agent.ingest import TURN_CLOSE_STOPS, JsonlReader, LineRecord, apply_session_fields
+from agent.ingest import (
+    TURN_CLOSE_STOPS,
+    FsWatcher,
+    HistoryIndex,
+    JsonlReader,
+    LineRecord,
+    apply_session_fields,
+)
 from agent.providers.base import (
     POPULATION_CAP,
     Provider,
@@ -92,12 +99,17 @@ class ClaudeProvider(Provider):
     pet_key = "pet_claude_orange"
 
     def __init__(self, cfg: Any = None,
-                 process_alive: Callable[[str, str], bool] | None = None) -> None:
+                 process_alive: Callable[[str, str], bool] | None = None,
+                 watcher: FsWatcher | None = None) -> None:
         super().__init__(cfg)
         self._live_files: dict[str, None] = {}
         # G27: bounded sid -> transcript path map (filled during ingest).
         self._sid_paths: dict[str, str] = {}
         self._bg_scanner = BgScanner()
+        # Findings 1+4: one history index (versions + dirty queue) shared by
+        # every reader of this provider, observed by the optional watcher.
+        self.watcher = watcher
+        self._history = HistoryIndex(watcher=watcher)
         # V11: injectable (source_id, cwd) -> bool; default = Show-on-PC
         # resolution in agent.window_focus (unresolved = not running).
         self._process_alive = process_alive
@@ -128,14 +140,13 @@ class ClaudeProvider(Provider):
         """Transcript file of a session: ingest-seen path, else one globbed hit.
 
         Fallback `log_root.glob("*/<sid>.jsonl")` matches the real layout
-        (projects/<slug>/<sid>.jsonl); a hit is cached in the sid map.
+        (projects/<slug>/<sid>.jsonl) and runs only for sids ingest has never
+        seen; the ingest-seen path is trusted without re-stat'ing so snapshot
+        assembly does no per-candidate filesystem work.
         """
         seen = self._sid_paths.get(sid)
         if seen:
-            p = Path(seen)
-            if p.is_file():
-                return p
-            self._sid_paths.pop(sid, None)
+            return Path(seen)
         if not sid:
             return None
         try:
@@ -153,7 +164,8 @@ class ClaudeProvider(Provider):
             return
         timings = StateTimings.from_config(self.cfg)
         reader = TailReader(store, max_files=self.cfg.ingest_max_files,
-                            max_bytes=self.cfg.ingest_max_bytes)
+                            max_bytes=self.cfg.ingest_max_bytes,
+                            index=self._history)
 
         def on_record(rec: LineRecord) -> None:
             self._apply_record(store, rec, now, timings)
@@ -166,7 +178,8 @@ class ClaudeProvider(Provider):
         root = self.log_root
         timings = StateTimings.from_config(self.cfg)
         reader = JsonlReader(store, max_files=self.cfg.ingest_max_files,
-                             max_bytes=self.cfg.ingest_max_bytes)
+                             max_bytes=self.cfg.ingest_max_bytes,
+                             index=self._history)
 
         def on_record(rec: LineRecord) -> None:
             self._apply_record(store, rec, now, timings)
@@ -203,6 +216,7 @@ class ClaudeProvider(Provider):
             return False
         for path in store.backfill_paths(PROVIDER_ID):
             store.reset_file_offset(path)
+            self._history.invalidate(path)  # version memory must not skip the replay
         store.set_meta(f"{PROVIDER_ID}:fields_backfill_done", rfc3339(now))
         return True
 
@@ -285,6 +299,10 @@ class ClaudeProvider(Provider):
     def _apply_record(self, store: Store, rec: LineRecord, now: datetime,
                       timings: StateTimings) -> None:
         self._track_live_file(rec.path)
+        # Finding 3: append-proportional background state; a record arriving
+        # for a sidechain invalidates its cached model entry.
+        self._bg_scanner.feed(rec.path, rec.data,
+                              end=rec.offset + len(rec.raw) + 1)
         data = rec.data
         sid = data.get("sessionId") or data.get("session_id")
         if not isinstance(sid, str) or not sid:
@@ -437,12 +455,11 @@ class ClaudeProvider(Provider):
     def _bg_for_sessions(self, store: Store, now: datetime) -> dict[str, Any]:
         """G27: contract bg object per opaque session id (None = nothing runs).
 
-        Bounded per snapshot: scans at most the (non-ended) wire sessions'
-        transcript files, each re-scanned only when its (size, mtime) changed
-        (BgScanner cache), with a tail-biased bounded read per file. V11: the
-        scan also gates on the session's own Claude process being alive (the
-        Show-on-PC resolver) and on a fresh transcript (BgScanner's 6 h
-        staleness net); a dead/unresolvable process reports no items at all.
+        Finding 3: the per-file background state is fed during ingest, so
+        snapshot assembly performs no transcript stats or reads on the hot
+        path (check_file=False); an unseen file bootstraps once from the
+        bounded tail rule. V11 gates (process alive, 6 h staleness) and
+        monitor expiry are re-evaluated at every call / at publish time.
         """
         out: dict[str, Any] = {}
         for row in store.list_sessions(PROVIDER_ID, limit=POPULATION_CAP):
@@ -456,7 +473,8 @@ class ClaudeProvider(Provider):
             cwd = str(row.get("cwd") or "")
             items = self._bg_scanner.scan(
                 path, now, process_gone=bool(row.get("ended_at")),
-                process_alive=lambda s=sid, c=cwd: self._session_process_alive(s, c))
+                process_alive=lambda s=sid, c=cwd: self._session_process_alive(s, c),
+                check_file=False)
             out[opaque] = wire_bg(items, now)
         return out
 

@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from agent.ingest import JsonlReader, LineRecord
+from agent.ingest import FsWatcher, HistoryIndex, JsonlReader, LineRecord
 from agent.providers.base import (
     Provider,
     TailReader,
@@ -127,10 +127,15 @@ class CodexProvider(Provider):
     logo_key = "logo_codex"
     pet_key = "pet_codex_gray"
 
-    def __init__(self, cfg: Any = None) -> None:
+    def __init__(self, cfg: Any = None,
+                 watcher: FsWatcher | None = None) -> None:
         super().__init__(cfg)
         self._file_sessions: dict[str, str] = {}
         self._live_files: dict[str, None] = {}
+        # Findings 1+4: one history index (versions + dirty queue) shared by
+        # every reader of this provider, observed by the optional watcher.
+        self.watcher = watcher
+        self._history = HistoryIndex(watcher=watcher)
 
     @property
     def sessions_root(self) -> Path:
@@ -148,7 +153,8 @@ class CodexProvider(Provider):
         if not self._live_files:
             return
         reader = TailReader(store, max_files=self.cfg.ingest_max_files,
-                            max_bytes=self.cfg.ingest_max_bytes)
+                            max_bytes=self.cfg.ingest_max_bytes,
+                            index=self._history)
 
         def on_record(rec: LineRecord) -> None:
             self._apply_record(store, rec, now)
@@ -160,7 +166,8 @@ class CodexProvider(Provider):
     def ingest(self, store: Store, now: datetime) -> None:
         root = self.sessions_root
         reader = JsonlReader(store, max_files=self.cfg.ingest_max_files,
-                             max_bytes=self.cfg.ingest_max_bytes)
+                             max_bytes=self.cfg.ingest_max_bytes,
+                             index=self._history)
 
         def on_record(rec: LineRecord) -> None:
             self._apply_record(store, rec, now)

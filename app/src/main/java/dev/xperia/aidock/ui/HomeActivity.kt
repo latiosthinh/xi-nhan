@@ -3,9 +3,7 @@ package dev.xperia.aidock.ui
 import android.app.Activity
 import android.content.Context
 import android.content.res.ColorStateList
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -22,7 +20,9 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import dev.xperia.aidock.R
 import dev.xperia.aidock.data.ApiClient
+import dev.xperia.aidock.data.BgKind
 import dev.xperia.aidock.data.ConnState
+import dev.xperia.aidock.data.DebugThreads
 import dev.xperia.aidock.data.NotificationItem
 import dev.xperia.aidock.data.Provider
 import dev.xperia.aidock.data.Session
@@ -36,6 +36,7 @@ import dev.xperia.aidock.kiosk.LockTaskController
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.concurrent.Executors
 import kotlin.math.abs
 
 /**
@@ -170,7 +171,150 @@ object HomePresentation {
         return BurnInShift(wander(tick), wander(tick + 31), 0)
     }
 
+    /**
+     * F6: summary-segment reconcile. Stable icon shape -> count text and icon
+     * desc writes only (the icons/labels are never recreated); anything else
+     * rebuilds the segments.
+     */
+    data class SummaryPlan(val rebuild: Boolean, val textWrites: Set<Int>, val descWrites: Set<Int>)
+
+    fun summaryPlan(prev: List<SummaryGroup>?, next: List<SummaryGroup>): SummaryPlan {
+        if (prev == null || prev.size != next.size || prev.map { it.icon } != next.map { it.icon }) {
+            return SummaryPlan(true, emptySet(), emptySet())
+        }
+        return SummaryPlan(
+            rebuild = false,
+            textWrites = next.indices.filterTo(HashSet()) { prev[it].text != next[it].text },
+            descWrites = next.indices.filterTo(HashSet()) { prev[it].desc != next[it].desc },
+        )
+    }
+
     const val BURN_IN_MAX_DP = 2
+}
+
+/**
+ * F6: render coalescer — at most ONE data render is ever pending; a burst of
+ * snapshots/connection callbacks schedules a single runnable. A gesture
+ * render ([flush]) runs at once and drops the pending one.
+ */
+class RenderCoalescer {
+    private var pending = false
+
+    /** True when the caller must post the render runnable. */
+    fun request(): Boolean {
+        if (pending) return false
+        pending = true
+        return true
+    }
+
+    /** The pending render ran. */
+    fun fired() {
+        pending = false
+    }
+
+    /** Gesture render: drop the pending one. True when its post must be cancelled. */
+    fun flush(): Boolean {
+        val was = pending
+        pending = false
+        return was
+    }
+}
+
+/**
+ * F11: bounded "prepared or in flight" retry state for the deferred
+ * home-frame/data waits. [post] arms one cycle (the caller posts the runnable
+ * once); every not-ready wait asks [retry], which allows at most [maxWaits]
+ * delayed re-posts and then gives up cleanly — clearing [posted] so a later
+ * trigger may [post] again. A completed cycle simply leaves [posted] set
+ * (prepared — never re-posted).
+ */
+class BoundedRetry(private val maxWaits: Int) {
+    private var waits = 0
+
+    /** Prepared or in flight — callers skip posting while true. */
+    var posted = false
+        private set
+
+    /** Arm a cycle; true when the caller must post the runnable. */
+    fun post(): Boolean {
+        if (posted) return false
+        posted = true
+        waits = 0
+        return true
+    }
+
+    /** One not-ready wait; true → delayed re-post, false → gave up (re-armable). */
+    fun retry(): Boolean {
+        if (!posted) return false
+        if (waits >= maxWaits) {
+            posted = false
+            return false
+        }
+        waits++
+        return true
+    }
+}
+
+/**
+ * F2: the [minGapMs] coalesce gate. DATA binds (the snapshot storm) may be
+ * coalesced away inside the gap; NAVIGATION binds (tile tap, pager nav,
+ * swipe, back, drill-in) NEVER are — they consume the latest state at once
+ * and re-arm the gap.
+ */
+class BindGate(private val minGapMs: Long) {
+    private var lastBindMs = 0L
+
+    /** Data-driven bind: false inside the gap. */
+    fun allowData(nowMs: Long): Boolean {
+        if (nowMs - lastBindMs < minGapMs) return false
+        lastBindMs = nowMs
+        return true
+    }
+
+    /** Interaction-driven bind: always passes and re-arms the gap. */
+    fun allowNav(nowMs: Long): Boolean {
+        lastBindMs = nowMs
+        return true
+    }
+}
+
+/**
+ * F11: window/lifecycle visibility gate. A hidden screen never takes view
+ * writes (render requests just mark [dirty] — an expiry mid-hide writes
+ * nothing) and every hidden -> visible transition fires exactly ONE catch-up
+ * render. The very first activation has no missed work to catch up.
+ */
+class VisibilityGate {
+    private var visible = false
+    private var dirty = false
+    private var hasBeenVisible = false
+
+    /** Raw visibility — a "hidden" answer here never marks dirty. */
+    val isVisible: Boolean
+        get() = visible
+
+    /** True when view writes are allowed; hidden requests only mark dirty. */
+    fun allowRender(): Boolean {
+        if (!visible) {
+            dirty = true
+            return false
+        }
+        return true
+    }
+
+    /**
+     * Visibility edge. True exactly once per hidden -> visible transition
+     * (the single catch-up render); a repeated "visible" call is a no-op.
+     */
+    fun setVisible(v: Boolean): Boolean {
+        if (v == visible) return false
+        visible = v
+        if (!v) return false
+        val catchUp = dirty || hasBeenVisible
+        dirty = false
+        hasBeenVisible = true
+        return catchUp
+    }
 }
 
 // R12: the header/grid gap rides on the header row's bottom margin (a GONE
@@ -232,7 +376,8 @@ class HomeActivity : Activity(), ApiClient.Listener {
     private var exitArmed = false
     private val exitFire = Runnable {
         exitArmed = false
-        if (gridState.back()) render()
+        // F2: back is navigation — never coalesced away.
+        if (gridState.back()) renderNow()
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -246,8 +391,12 @@ class HomeActivity : Activity(), ApiClient.Listener {
     /** U1: the transport glyph currently on [linkIcon] (skip re-inflate). */
     private var boundLinkIconRes = 0
 
-    /** U2: signature of the bound summary groups (skip segment rebuilds). */
-    private var summarySig: String? = null
+    /** U2: the bound summary groups + retained segments (F6: keyed rebinds). */
+    private var summaryGroups: List<HomePresentation.SummaryGroup> = emptyList()
+    private val summarySegs = ArrayList<SummarySeg>(4)
+
+    /** F6: one retained summary segment (icon + count). */
+    private class SummarySeg(val icon: StateIconView?, val count: TextView)
 
     /** C10/C8 grid level (projects home = root) + page + G8 selection. */
     private val gridState = SessionPresentation.GridState()
@@ -266,14 +415,86 @@ class HomeActivity : Activity(), ApiClient.Listener {
     /** G8 modal end dialog (view + pure state machine). */
     private val endDialog = EndDialog()
 
-    /** Perf (U7): timestamp of the last grid/rail rebind (coalescing gate). */
-    private var lastBindMs = 0L
+    /** Perf (U7): the grid/rail rebind coalescing gap (data binds only). */
+    private val bindGate = BindGate(MIN_BIND_GAP_MS)
+
+    /** F11: window visibility gate — hidden screens never take view writes. */
+    private val visibilityGate = VisibilityGate()
+
+    /** F2: ordering/grouping computed once per data change or state transition. */
+    private val orderingCache = SessionPresentation.OrderingCache()
+
+    /** F2: the structural key of the last bind (tick compares before rebinding). */
+    private var boundKey: List<List<Any>>? = null
+
+    /** F2: the last ordering pass (tick label refresh reads the groups from it). */
+    private var boundOrdering: SessionPresentation.Ordering? = null
 
     /** C7: sessions ended from the rail, dropped at once (the wire follows). */
     private val endedIds = HashSet<String>()
 
     /** Wall time of the last fresh snapshot (= cache write moment). */
     private var lastFreshWallMs = 0L
+
+    /**
+     * F12: the persisted write moment loads OFF the main thread; cache-age
+     * anchors wait for it (see [onSnapshot]) so the pairing and the anchor
+     * semantics are unchanged.
+     */
+    private var freshWallReady = false
+
+    /** F12: prefs I/O never on the UI thread (single daemon worker). */
+    private val io = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "aidock-home-io").apply { isDaemon = true }
+    }
+
+    /** F12: atlas prewarm runs ONCE, after the first home frame. */
+    private val atlasPrewarmPosted = BoundedRetry(MAX_RETRY_WAITS)
+    private val prewarmAtlases = object : Runnable {
+        override fun run() {
+            // F11: never warm into a hidden window; wait for the first frame
+            // with bounded delayed re-posts (~10 s), then give up cleanly —
+            // a later bind (resume) may re-post it.
+            if (!visibilityGate.isVisible || contentFrame.height == 0) {
+                if (atlasPrewarmPosted.retry()) handler.postDelayed(this, RETRY_MS)
+                return
+            }
+            // The tiles' setAnimation calls at the first bind already queued
+            // the CURRENT screen's sprites (they win the decode pool); this is
+            // the rest of the working rotation, after the first home frame.
+            for (stem in WORKING_STEMS) {
+                ClawdFrameCache.get(this@HomeActivity, stem) { e -> e?.bitmap?.prepareToDraw() }
+            }
+        }
+    }
+
+    /** F6: data renders coalesce — one pending render per burst. */
+    private val coalescer = RenderCoalescer()
+    private val renderRunnable = Runnable {
+        coalescer.fired()
+        render(nav = false)
+    }
+
+    /** F1: limits slides are prepared AFTER the first home frame + first data. */
+    private val limitsPrepPosted = BoundedRetry(MAX_RETRY_WAITS)
+    private val prepareLimits = object : Runnable {
+        override fun run() {
+            // F11: never write a hidden window — wait for the first visible frame.
+            if (!visibilityGate.isVisible) {
+                if (limitsPrepPosted.retry()) handler.postDelayed(this, RETRY_MS)
+                return
+            }
+            val snap = api.snapshot
+            if (snap == null || contentFrame.height == 0) {
+                // Wait for the first full home frame and data (bounded delayed
+                // re-posts, ~10 s; a give-up clears "in flight" so the next
+                // snapshot re-arms the preparation).
+                if (limitsPrepPosted.retry()) handler.postDelayed(this, RETRY_MS)
+                return
+            }
+            limitsView.bind(snap.providers.orEmpty(), agentNowMs(), !isLive())
+        }
+    }
 
     /** G19: the long-press opened the action row during the current gesture. */
     private var lpGesture = false
@@ -285,6 +506,14 @@ class HomeActivity : Activity(), ApiClient.Listener {
     private var cornerDown = false
     private var cornerDownMs = 0L
 
+    /**
+     * F11: the old blanket 1 Hz tick is gone — the tick wakes at the display
+     * boundaries (minute clock, "updated" ages, reset countdowns, session-age
+     * thresholds, burn-in shifts, per-second age labels) computed by
+     * [nextTickDelayMs], and a wake does label-only work ([refreshTimeLabels])
+     * unless the structural key changed (then one full bind). Hidden windows
+     * never get here at all — see [onPause].
+     */
     private val tickRunnable = object : Runnable {
         override fun run() {
             Theme.setText(clockText, clockFmt.format(Instant.ofEpochMilli(System.currentTimeMillis())))
@@ -292,20 +521,38 @@ class HomeActivity : Activity(), ApiClient.Listener {
             val snap = api.snapshot
             if (snap != null) {
                 val nowMs = agentNowMs()
-                val offline = !isLive()
-                if (sessionsPane.visibility == View.VISIBLE) bindSessions(snap, nowMs, offline)
                 limitsBar.tick(nowMs)
                 limitsView.tick(nowMs)
+                if (sessionsPane.visibility == View.VISIBLE) {
+                    // F2: structural work only on a data/state transition; a
+                    // plain tick refreshes the visible time labels alone.
+                    if (SessionPresentation.structuralKey(liveSessions(snap), nowMs) != boundKey) {
+                        renderNow()
+                    } else {
+                        refreshTimeLabels(nowMs)
+                    }
+                }
             }
-            handler.postDelayed(this, 1_000L)
+            handler.postDelayed(this, nextTickDelayMs())
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // F12: permanent debug instrumentation (BuildConfig.DEBUG-gated).
+        DebugThreads.installStrictMode()
         super.onCreate(savedInstanceState)
         settings = Settings(this)
         LockTaskController.applyImmersive(this)
-        lastFreshWallMs = timePrefs.getLong(KEY_FRESH_WALL_MS, 0L)
+        // F12: initial persisted state loads OFF the main thread — the first
+        // prefs get blocks on the disk read + XML parse. Pairing unchanged
+        // (same files/keys); a fresh snapshot arriving first supersedes the
+        // loaded value (see onFreshWallLoaded) so the cache-age anchor keeps
+        // its semantics.
+        io.execute {
+            runCatching { settings.warm() }
+            val fresh = runCatching { timePrefs.getLong(KEY_FRESH_WALL_MS, 0L) }.getOrDefault(0L)
+            handler.post { onFreshWallLoaded(fresh) }
+        }
 
         contentFrame = FrameLayout(this).apply { setBackgroundColor(Theme.BG) }
         root = LinearLayout(this).apply {
@@ -334,7 +581,8 @@ class HomeActivity : Activity(), ApiClient.Listener {
         hostText = TextView(this).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11f)
             setTextColor(Theme.TEXT)
-            typeface = weight500()
+            typeface = Type.w500()
+            letterSpacing = Type.LS_NAME
             maxLines = 1
             fontFeatureSettings = "tnum"
         }
@@ -381,7 +629,7 @@ class HomeActivity : Activity(), ApiClient.Listener {
         clockText = TextView(this).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f)
             setTextColor(Theme.TEXT)
-            typeface = weight600()
+            typeface = Type.w400()
             maxLines = 1
             gravity = Gravity.END
             fontFeatureSettings = "tnum"
@@ -443,13 +691,15 @@ class HomeActivity : Activity(), ApiClient.Listener {
                 ).apply { marginStart = dp(3) },
             )
             setOnClickListener {
-                if (gridState.back()) render()
+                // F2: back is navigation — never coalesced away.
+                if (gridState.back()) renderNow()
             }
         }
         headerName = TextView(this).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f)
             setTextColor(Theme.TEXT)
-            typeface = weight600()
+            typeface = Type.w500()
+            letterSpacing = Type.LS_NAME
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
         }
@@ -498,7 +748,8 @@ class HomeActivity : Activity(), ApiClient.Listener {
         emptyTitle = TextView(this).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15f)
             setTextColor(Theme.TEXT)
-            typeface = weight600()
+            typeface = Type.w500()
+            letterSpacing = Type.LS_NAME
             maxLines = 1
             gravity = Gravity.CENTER
             fontFeatureSettings = "tnum"
@@ -623,14 +874,17 @@ class HomeActivity : Activity(), ApiClient.Listener {
         }
         limitsBar.setOnToggle {
             showLimits = toggleLimits(showLimits)
-            render()
+            // F2: the toggle is interaction-driven — land the destination at
+            // once (the home presentation behind the limits page is retained).
+            renderNow()
         }
         rail.setOnOpenClick { openOnPc.open(boundOpenTarget, boundHostName, !isLive()) }
         rail.setOnSessionsClick {
             val name = gridState.selectedProject
             if (name != null) {
                 gridState.openProject(name)
-                render()
+                // F2: the project drill-in is navigation — never coalesced away.
+                renderNow()
             }
         }
         rail.setOnEndClick { onEndTapped() }
@@ -643,14 +897,19 @@ class HomeActivity : Activity(), ApiClient.Listener {
         api.addListener(this)
         api.start()
         SoundPlayer.preload(this)
-        // Perf (U7): pre-decode/pre-upload the working-state clawd atlases so
-        // a tool rotation never pays a texture upload on a draw frame (the
-        // "Slow bitmap uploads" jank spikes). These seven are the stems a
-        // working session can show; state stems load on demand.
-        for (stem in WORKING_STEMS) {
-            ClawdFrameCache.get(this, stem) { e -> e?.bitmap?.prepareToDraw() }
-        }
-        handler.post(tickRunnable)
+        // F12: pre-decode the app-logo bitmaps off-main so the first bind is
+        // served from cache (the 128x128 source is never decoded on the UI
+        // thread).
+        prewarmLogo(this)
+        // F12: the working-state clawd atlas prewarm moved AFTER the first
+        // home frame (see [prewarmAtlases] — queued from the first bind).
+        // The startup loop used to queue all seven atlas decodes ahead of the
+        // current screen's sprites; those now load on demand at the first
+        // bind and win ClawdFrameCache's decode pool. The prewarm covers the
+        // rest of the rotation with the same off-main decode + pre-upload
+        // contract (the "Slow bitmap uploads" jank spikes); state stems still
+        // load on demand.
+        // F11: the tick starts in onResume (visibility-gated), never here.
 
         // Kiosk: immersive + lock task (owner) / fullscreen (launcher mode),
         // hidden corner exit -> PIN -> Settings, screen-on while charging.
@@ -666,6 +925,13 @@ class HomeActivity : Activity(), ApiClient.Listener {
         // Re-assert immersive + lock task after returning from Settings/Home.
         LockTaskController.applyImmersive(this)
         LockTaskController.enter(this)
+        // F11: gate rendering by real visibility — exactly ONE catch-up render
+        // on return (the latest snapshot is kept while hidden), then the tick
+        // restarts at the next display boundary.
+        if (visibilityGate.setVisible(true)) renderNow()
+        handler.removeCallbacks(tickRunnable)
+        handler.post(tickRunnable)
+        SharedAnimClock.clock.resume()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -681,7 +947,8 @@ class HomeActivity : Activity(), ApiClient.Listener {
             endDialogView.hide()
             return
         }
-        if (gridState.back()) render() else super.onBackPressed()
+        // F2: back is navigation — never coalesced away.
+        if (gridState.back()) renderNow() else super.onBackPressed()
     }
 
     /**
@@ -805,12 +1072,18 @@ class HomeActivity : Activity(), ApiClient.Listener {
     }
 
     override fun onPause() {
+        // F11: a paused home stops the tick — no clock text, no pane binds and
+        // no listener-driven renders touch hidden views until the one catch-up.
+        visibilityGate.setVisible(false)
+        handler.removeCallbacks(tickRunnable)
+        SharedAnimClock.clock.pause()
         BannerHost.unregister(this)
         super.onPause()
     }
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
+        io.shutdown()
         burnIn.detachAll()
         banner.destroy()
         keepAlive.detach()
@@ -823,6 +1096,13 @@ class HomeActivity : Activity(), ApiClient.Listener {
     // ------------------------------------------------------- ApiClient.Listener
 
     override fun onSnapshot(snapshot: Snapshot, fromCache: Boolean) {
+        // F12: the cache-age anchor needs the persisted write moment; the
+        // initial off-main load may still be in flight — take the next loop
+        // pass (it always completes, within milliseconds).
+        if (fromCache && !freshWallReady) {
+            handler.post { onSnapshot(snapshot, fromCache) }
+            return
+        }
         // Anchor agent time at fresh receipt; cache loads keep the ORIGINAL
         // observation age instead of rebasing to now.
         val observedMs = Format.parseRfc3339(snapshot.observedAt) ?: System.currentTimeMillis()
@@ -834,15 +1114,36 @@ class HomeActivity : Activity(), ApiClient.Listener {
                 anchorElapsedMs = elapsed,
             )
         } else {
-            lastFreshWallMs = System.currentTimeMillis()
-            timePrefs.edit().putLong(KEY_FRESH_WALL_MS, lastFreshWallMs).apply()
+            // F12: persist only when the write moment actually moved.
+            val now = System.currentTimeMillis()
+            if (now != lastFreshWallMs) {
+                lastFreshWallMs = now
+                timePrefs.edit().putLong(KEY_FRESH_WALL_MS, lastFreshWallMs).apply()
+            }
+            freshWallReady = true
             HomePresentation.AgentTime(observedMs, 0L, elapsed)
         }
-        render()
+        // F6: coalesce — a snapshot burst renders once.
+        requestRender()
+        // F1: build the limits slides AFTER the first full home frame and
+        // first data, so a QuotaBar tap finds them ready (the tap path can
+        // still build synchronously if it beats this). "Prepared or in
+        // flight" — a bounded give-up re-arms on this very path.
+        if (limitsPrepPosted.post()) {
+            handler.post(prepareLimits)
+        }
+    }
+
+    /** F12: the persisted write moment landed (never clobbers a fresh snapshot). */
+    private fun onFreshWallLoaded(v: Long) {
+        if (freshWallReady) return
+        lastFreshWallMs = v
+        freshWallReady = true
     }
 
     override fun onConnection(state: ConnState, transport: Transport) {
-        render()
+        // F6: coalesce — connection flaps never stack full renders.
+        requestRender()
     }
 
     override fun onNotification(notification: NotificationItem) {
@@ -919,7 +1220,8 @@ class HomeActivity : Activity(), ApiClient.Listener {
         } else {
             gridState.goTo(target)
         }
-        render()
+        // F2: a banner tap is navigation — never coalesced away.
+        renderNow()
     }
 
     private fun isLive(): Boolean =
@@ -941,7 +1243,8 @@ class HomeActivity : Activity(), ApiClient.Listener {
         } else {
             outcome.selectedId?.let { gridState.selectSession(it) }
         }
-        render()
+        // F2: end-success is interaction-driven — never coalesced away.
+        renderNow()
     }
 
     private fun agentNowMs(): Long {
@@ -951,14 +1254,23 @@ class HomeActivity : Activity(), ApiClient.Listener {
 
     /**
      * Gesture-driven render (G19 opens/closes must land at once): bypasses the
-     * [MIN_BIND_GAP_MS] coalesce - that gap only tames the snapshot storm.
+     * [MIN_BIND_GAP_MS] coalesce - that gap only tames the snapshot storm -
+     * and drops any pending F6 data render (it would be a duplicate).
      */
     private fun renderNow() {
-        lastBindMs = 0L
-        render()
+        if (coalescer.flush()) handler.removeCallbacks(renderRunnable)
+        render(nav = true)
     }
 
-    private fun render() {
+    /** F6: post at most one data render per burst. */
+    private fun requestRender() {
+        if (coalescer.request()) handler.post(renderRunnable)
+    }
+
+    private fun render(nav: Boolean = false) {
+        // F11: a hidden window takes no writes — the request is remembered and
+        // exactly one catch-up render lands on return (see [onResume]).
+        if (!visibilityGate.allowRender()) return
         val snap = api.snapshot
         val live = isLive()
         val offline = !live
@@ -1018,61 +1330,74 @@ class HomeActivity : Activity(), ApiClient.Listener {
             Theme.setText(emptyHint, empty.hint)
         }
         if (showLimits) {
+            // F2: the home presentation is RETAINED while the limits page is
+            // open — its views are not rebound (and not torn down on return).
             limitsView.bind(snap?.providers.orEmpty(), nowMs, offline)
         } else if (snap != null && !showEmpty) {
-            bindSessions(snap, nowMs, offline)
+            bindSessions(snap, nowMs, offline, nav)
         }
     }
 
-    /** U2: rebuild the summary segments only when the group model changes. */
+    /**
+     * U2/F6: rebuild the summary segments only when the ICON SHAPE changes —
+     * a count change writes just the count text and the icon desc, never
+     * recreating icons/labels.
+     */
     private fun bindSummary(groups: List<HomePresentation.SummaryGroup>) {
-        val sig = groups.joinToString("|") { "${it.icon}/${it.text}" }
-        if (sig == summarySig) return
-        summarySig = sig
-        summaryStrip.removeAllViews()
-        for ((i, g) in groups.withIndex()) {
-            if (i > 0) {
-                summaryStrip.addView(
-                    TextView(this).apply {
-                        text = "·"
-                        setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11f)
-                        setTextColor(Theme.TEXT2)
-                        maxLines = 1
-                        includeFontPadding = false
-                        fontFeatureSettings = "tnum"
-                    },
-                    LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.WRAP_CONTENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT,
-                    ).apply {
-                        marginStart = dp(4)
-                        marginEnd = dp(4)
-                    },
-                )
+        val plan = HomePresentation.summaryPlan(summaryGroups, groups)
+        if (plan.rebuild) {
+            summaryStrip.removeAllViews()
+            summarySegs.clear()
+            for ((i, g) in groups.withIndex()) {
+                if (i > 0) {
+                    summaryStrip.addView(
+                        TextView(this).apply {
+                            text = "·"
+                            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11f)
+                            setTextColor(Theme.TEXT2)
+                            maxLines = 1
+                            includeFontPadding = false
+                            fontFeatureSettings = "tnum"
+                        },
+                        LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                        ).apply {
+                            marginStart = dp(4)
+                            marginEnd = dp(4)
+                        },
+                    )
+                }
+                val icon = g.icon
+                if (icon != null) {
+                    val iconView = StateIconView(this, icon, desc = g.desc, sizeDp = 12)
+                    summaryStrip.addView(iconView, LinearLayout.LayoutParams(dp(12), dp(12)))
+                    val count = summaryCount(g.text, stateIconColor(icon))
+                    summaryStrip.addView(
+                        count,
+                        LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                        ).apply { marginStart = dp(3) },
+                    )
+                    summarySegs.add(SummarySeg(iconView, count))
+                } else {
+                    val count = summaryCount(g.text, Theme.TEXT2)
+                    summaryStrip.addView(
+                        count,
+                        LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                        ),
+                    )
+                    summarySegs.add(SummarySeg(null, count))
+                }
             }
-            val icon = g.icon
-            if (icon != null) {
-                summaryStrip.addView(
-                    StateIconView(this, icon, desc = g.desc, sizeDp = 12),
-                    LinearLayout.LayoutParams(dp(12), dp(12)),
-                )
-                summaryStrip.addView(
-                    summaryCount(g.text, stateIconColor(icon)),
-                    LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.WRAP_CONTENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT,
-                    ).apply { marginStart = dp(3) },
-                )
-            } else {
-                summaryStrip.addView(
-                    summaryCount(g.text, Theme.TEXT2),
-                    LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.WRAP_CONTENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT,
-                    ),
-                )
-            }
+        } else {
+            for (i in plan.textWrites) Theme.setText(summarySegs[i].count, groups[i].text)
+            for (i in plan.descWrites) summarySegs[i].icon?.desc = groups[i].desc
         }
+        summaryGroups = groups
     }
 
     private fun summaryCount(text: String, color: Int): TextView = TextView(this).apply {
@@ -1081,28 +1406,36 @@ class HomeActivity : Activity(), ApiClient.Listener {
         setTextColor(color)
         maxLines = 1
         includeFontPadding = false
-        typeface = weight600()
+        typeface = Type.w500()
         fontFeatureSettings = "tnum"
     }
 
-    private fun bindSessions(snap: Snapshot, nowMs: Long, offline: Boolean) {
-        // Perf (U7): coalesce rebinds to at most one per [MIN_BIND_GAP_MS]. A
-        // bind costs 20-40 ms of main thread on the dock (model rebuild is
-        // timestamp-parse bound) and the demo's snapshot stream can trigger
-        // 2-3 per second on top of the 1 Hz label tick — those stacked storm
-        // frames were the measured jank. The tick alone keeps every age/turn
-        // label at 1 Hz; a coalesced-out snapshot shows within a second.
-        val now = android.os.SystemClock.elapsedRealtime()
-        if (now - lastBindMs < MIN_BIND_GAP_MS) return
-        lastBindMs = now
-        val primary = HomePresentation.primaryProvider(snap.providers)
-        val wire = primary?.sessions.orEmpty()
+    /** C7: the wire sessions minus the locally ended ones (both bind paths). */
+    private fun liveSessions(snap: Snapshot): List<Session> {
+        val wire = HomePresentation.primaryProvider(snap.providers)?.sessions.orEmpty()
         // C7: locally ended ids drop at once; an id the wire brings back (new
         // transcript activity) is live again.
         endedIds.removeAll(wire.mapTo(HashSet()) { it.opaqueId })
-        val sessions = wire.filter { it.opaqueId !in endedIds }
+        return wire.filter { it.opaqueId !in endedIds }
+    }
+
+    private fun bindSessions(snap: Snapshot, nowMs: Long, offline: Boolean, nav: Boolean) {
+        // Perf (U7): DATA binds coalesce to at most one per [MIN_BIND_GAP_MS]
+        // — a bind costs 20-40 ms of main thread on the dock and the demo's
+        // snapshot stream can trigger 2-3 per second. Navigation binds
+        // ([nav]) are NEVER suppressed: they consume the latest state at once
+        // (F2). The time labels tick on their own path (F2/F11), so this gate
+        // can no longer freeze an interaction.
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!(if (nav) bindGate.allowNav(now) else bindGate.allowData(now))) return
+        val sessions = liveSessions(snap)
         boundSessions = sessions
         boundHostName = HomePresentation.hostLabel(snap.hostName)
+        // F2: ordering + grouping computed once per data change or effective-
+        // state transition — the tick never repeats this work.
+        val ordering = orderingCache.update(sessions, nowMs)
+        boundOrdering = ordering
+        boundKey = SessionPresentation.structuralKey(sessions, nowMs)
 
         // C10: the project level dies with its last session ("End" case).
         var projName: String? = (gridState.level as? SessionPresentation.GridLevel.Project)?.name
@@ -1123,6 +1456,7 @@ class HomeActivity : Activity(), ApiClient.Listener {
                 selectedId = sel?.opaqueId,
                 offline = offline,
                 nowMs = nowMs,
+                ordering = ordering,
             )
             grid.bind(model)
             headerRow.visibility = View.VISIBLE
@@ -1136,7 +1470,7 @@ class HomeActivity : Activity(), ApiClient.Listener {
         } else {
             // Projects home (G8): the selected project, panel + Show on PC +
             // Sessions (no End).
-            val groups = SessionPresentation.groupProjects(SessionPresentation.sorted(sessions, nowMs))
+            val groups = ordering.groups
             val selProject = HomePresentation.resolveProjectSelection(
                 gridState.selectedProject,
                 groups.map { it.name },
@@ -1154,6 +1488,7 @@ class HomeActivity : Activity(), ApiClient.Listener {
                 pinned = settings.pins.snapshot(),
                 actionsFor = gridState.actionsFor,
                 nowMs = nowMs,
+                ordering = ordering,
             )
             grid.bind(model)
             headerRow.visibility = View.GONE
@@ -1172,6 +1507,116 @@ class HomeActivity : Activity(), ApiClient.Listener {
         // G8: the modal dialog survives rebinds of its own session only.
         endDialog.onBind(boundEndTarget?.opaqueId)
         if (!endDialog.isOpen()) endDialogView.hide()
+        // F12: the tiles' setAnimation calls above queued the current screen's
+        // sprites first — the rest of the atlas prewarm waits for the first
+        // home frame ([prewarmAtlases]); a bounded give-up re-arms here.
+        if (atlasPrewarmPosted.post()) {
+            handler.post(prewarmAtlases)
+        }
+    }
+
+    /**
+     * F2/F11: the tick's visible time-label pass — tile ages, the rail status
+     * "ago", the Turn / Last active stat and the open tab's running-row times.
+     * Ordering, grouping, chips, chrome and hidden views are never touched.
+     */
+    private fun refreshTimeLabels(nowMs: Long) {
+        val agos = HashMap<String, String>(boundSessions.size)
+        for (s in boundSessions) agos[s.opaqueId] = SessionPresentation.tileAgo(s, nowMs)
+        grid.refreshAgo(agos)
+        val projectLevel = gridState.level is SessionPresentation.GridLevel.Project
+        val top = (if (projectLevel) boundEndTarget else boundOpenTarget) ?: return
+        val m = SessionPresentation.sessionModel(top, nowMs)
+        if (projectLevel) {
+            rail.refreshTimes(
+                statusAgo = m.agoText,
+                statText = m.turnText,
+                statIndex = TURN_STAT_INDEX,
+                agents = bgRows(listOf(top), agents = true, nowMs = nowMs),
+                tasks = bgRows(listOf(top), agents = false, nowMs = nowMs),
+            )
+        } else {
+            val pool = boundOrdering?.groups
+                ?.firstOrNull { it.name == gridState.selectedProject }
+                ?.sessions.orEmpty()
+            rail.refreshTimes(
+                statusAgo = m.agoText,
+                statText = m.agoText,
+                statIndex = LAST_ACTIVE_STAT_INDEX,
+                agents = bgRows(pool, agents = true, nowMs = nowMs),
+                tasks = bgRows(pool, agents = false, nowMs = nowMs),
+            )
+        }
+    }
+
+    /**
+     * F11: ms to the next display boundary — minute clock, "updated" ages,
+     * reset countdowns + expiry flips, session-age thresholds (60 s work
+     * lease / 60 min sleep), age and turn labels, background row times and
+     * the burn-in shift. Over-approximated over every label source and capped
+     * at [MAX_TICK_MS]; nothing sleeps past a label's own boundary.
+     * A boundary already in the past (lease/sleep/reset crossed) is "due now,
+     * already handled by this tick" and is dropped — see
+     * [SessionPresentation.boundaryDelayMs]. The ONE clamp at the return
+     * floors every re-arm at [SessionPresentation.MIN_TICK_MS], so a past
+     * boundary can never busy-spin the main thread at 1 ms again.
+     */
+    private fun nextTickDelayMs(): Long {
+        var delay = MAX_TICK_MS
+        val wall = System.currentTimeMillis()
+        delay = minOf(delay, 60_000L - wall % 60_000L) // minute clock
+        val elapsed = SystemClock.elapsedRealtime()
+        delay = minOf(delay, BURN_IN_INTERVAL_MS - elapsed % BURN_IN_INTERVAL_MS)
+        val snap = api.snapshot
+        if (snap != null) {
+            val nowMs = agentNowMs()
+            for (s in boundSessions) {
+                val ts = Format.parseRfc3339(s.lastActivityAt) ?: Format.parseRfc3339(s.lastActivity)
+                if (ts != null) {
+                    delay = minOf(delay, SessionPresentation.tileAgoChangeMs(nowMs - ts))
+                    if (s.state == SessionState.WORKING) {
+                        // The 60 s work-lease crossing (effective state).
+                        delay = minOf(delay, SessionPresentation.boundaryDelayMs(ts + SessionPresentation.WORK_LEASE_MS - nowMs))
+                    }
+                    if (s.state == SessionState.IDLE) {
+                        // The 60 min idle-sleep crossing (animation stem).
+                        delay = minOf(delay, SessionPresentation.boundaryDelayMs(ts + SessionPresentation.IDLE_SLEEP_MS - nowMs))
+                    }
+                }
+                Format.parseRfc3339(s.turnStartedAt)?.let {
+                    delay = minOf(delay, SessionPresentation.turnChangeMs(nowMs - it))
+                }
+                val bg = s.bg
+                val obs = bg?.observedAtMs
+                if (bg != null && obs != null) {
+                    for (a in bg.agents) {
+                        delay = minOf(delay, Format.compactDurationChangeMs(nowMs - (obs - a.elapsedS * 1000)))
+                    }
+                    for (t in bg.tasks) {
+                        if (t.kind == BgKind.MONITOR) {
+                            val endMs = obs + (t.expiresInS ?: 0L) * 1000
+                            delay = minOf(delay, Format.compactRemainingChangeMs(endMs - nowMs))
+                        } else {
+                            delay = minOf(delay, Format.compactDurationChangeMs(nowMs - (obs - t.elapsedS * 1000)))
+                        }
+                    }
+                }
+            }
+            for (p in snap.providers.orEmpty()) {
+                for (l in p.limits) {
+                    val resetMs = Format.parseRfc3339(l.resetsAt)
+                    if (resetMs != null) delay = minOf(delay, Format.countdownChangeMs(resetMs - nowMs))
+                    fullInSeconds(l.usedPercent, l.elapsedPercent, l.windowSeconds)?.let {
+                        delay = minOf(delay, Format.countdownChangeMs((it * 1000).toLong()))
+                    }
+                }
+                // "updated Xm ago" (slide marker) — see the report note on LimitsView.
+                limitsSource(p.sources)?.freshness?.lastSuccessAt?.let(Format::parseRfc3339)?.let {
+                    delay = minOf(delay, Format.agoChangeMs(nowMs - it))
+                }
+            }
+        }
+        return SessionPresentation.clampTickMs(delay)
     }
 
     private fun itemParams(marginStart: Int) =
@@ -1195,16 +1640,6 @@ class HomeActivity : Activity(), ApiClient.Listener {
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density + 0.5f).toInt()
 
-    // ponytail: weight 600 is exact on API 28+; API 26-27 renders bold 700 — drop fallback at minSdk 28.
-    private fun weight600(): Typeface =
-        if (Build.VERSION.SDK_INT >= 28) Typeface.create(Typeface.DEFAULT, 600, false)
-        else Typeface.DEFAULT_BOLD
-
-    // ponytail: weight 500 (medium) has no pre-28 fallback — renders regular on API 26-27.
-    private fun weight500(): Typeface =
-        if (Build.VERSION.SDK_INT >= 28) Typeface.create(Typeface.DEFAULT, 500, false)
-        else Typeface.DEFAULT
-
     private val timePrefs by lazy {
         getSharedPreferences("aidock_home_time", Context.MODE_PRIVATE)
     }
@@ -1214,12 +1649,30 @@ class HomeActivity : Activity(), ApiClient.Listener {
         const val RAIL_WIDTH_DP = 214
         const val BURN_IN_INTERVAL_MS = 3 * 60_000L
 
+        /** F11: the tick never sleeps past a minute whatever the labels say. */
+        const val MAX_TICK_MS = 60_000L
+
+        /** RAIL_STAT_LABELS "Turn" (session level time label). */
+        const val TURN_STAT_INDEX = 2
+
+        /** PROJECT_STAT_LABELS "Last active" (home level time label). */
+        const val LAST_ACTIVE_STAT_INDEX = 1
+
         /**
-         * Perf (U7): one grid/rail rebind per this gap — bounds the storm
-         * frames (each bind is 20-40 ms of main thread on the dock) to the
-         * 1 Hz label tick's cadence whatever the snapshot rate is.
+         * Perf (U7): one grid/rail rebind per this gap for DATA binds — bounds
+         * the storm frames (each bind is 20-40 ms of main thread on the dock).
+         * Navigation binds never see this gap (F2, [BindGate]).
          */
         const val MIN_BIND_GAP_MS = 950L
+
+        /**
+         * F11: the bounded frame/data waits re-post at this modest gap (never
+         * a busy spin) and give up after [MAX_RETRY_WAITS] waits (~10 s); a
+         * later trigger re-arms them ([BoundedRetry]).
+         */
+        const val RETRY_MS = 50L
+
+        const val MAX_RETRY_WAITS = 200
 
         /** The clawd stems a working session rotates through (perf U7 prewarm). */
         val WORKING_STEMS = listOf(
