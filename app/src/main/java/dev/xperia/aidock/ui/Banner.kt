@@ -30,7 +30,7 @@ class Banner(
 
     // G20: the banner keeps its larger creature — the prototype's 72x56 dp
     // creature box with the BANNER placement rule (torso ~52 dp).
-    private val clawd = ClawdView(activity).apply {
+    internal val clawd = ClawdView(activity).apply {
         placement = Placement.BANNER
         layoutParams = LinearLayout.LayoutParams(dp(72), dp(56))
     }
@@ -132,9 +132,15 @@ class Banner(
         detailText.text = ScreenStates.bannerDetail(n)
         view.animate().cancel()
         view.animate().setListener(null)
+        view.animate().setUpdateListener(null)
         view.visibility = View.VISIBLE
         view.alpha = 0f
-        view.animate().alpha(1f).setDuration(150).start()
+        view.animate().alpha(1f).setDuration(150)
+            // Fade-in end (alpha 1): the banner now fully covers whatever sits
+            // under it, so covered creatures leave the clock. While alpha < 1
+            // they are partially visible and must keep animating.
+            .withEndAction { ClawdView.refreshAttachedClocks() }
+            .start()
         Log.i("aidock-banner", "banner draw event=${n.id}")
         handler.removeCallbacks(hideRunnable)
         handler.postDelayed(hideRunnable, SHOW_MS)
@@ -147,12 +153,23 @@ class Banner(
     }
 
     private val hideRunnable = Runnable {
+        var resumed = false
         view.animate().alpha(0f).setDuration(200)
+            .setUpdateListener {
+                // First translucent frame: creatures under this banner become
+                // partially visible and must resume animating.
+                if (!resumed) {
+                    resumed = true
+                    ClawdView.refreshAttachedClocks()
+                }
+            }
             .setListener(object : AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: Animator) {
                     view.visibility = View.GONE
                     view.alpha = 1f
                     view.animate().setListener(null)
+                    view.animate().setUpdateListener(null)
+                    ClawdView.refreshAttachedClocks()
                 }
             }).start()
     }

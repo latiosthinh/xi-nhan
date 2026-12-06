@@ -6,6 +6,8 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.drawable.Drawable
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.AttributeSet
 import android.view.View
@@ -44,10 +46,17 @@ fun stateIconColor(icon: StateIcon): Int = when (icon) {
     StateIcon.NEEDS_YOU -> CHIP_NEEDS_YOU
 }
 
+/** Whether [icon] animates continuously (needs the shared clock). */
+private fun isAnimatedIcon(icon: StateIcon): Boolean =
+    icon == StateIcon.WORKING || icon == StateIcon.BACKGROUND
+
 // ------------------------------------------- animation phases (pure, uptime ms)
 
 /** Working glyph: one slow turn per 2.4 s. */
 const val WORKING_TURN_MS = 2400L
+
+/** Working glyph redraw step: 10 redraws/s instead of one per vsync (perf). */
+const val WORKING_STEP_MS = 100L
 
 /** Terminal cursor: 1 Hz blink (500 ms on, 500 ms off). */
 const val CURSOR_BLINK_MS = 500L
@@ -65,49 +74,104 @@ fun workingScale(uptimeMs: Long): Float {
 /** Terminal cursor visibility at [uptimeMs] (1 Hz blink). */
 fun cursorOn(uptimeMs: Long): Boolean = ((uptimeMs / CURSOR_BLINK_MS) % 2L + 2L) % 2L == 0L
 
+/** Next cursor flip strictly after [uptimeMs] (a blink boundary). */
+fun cursorNextFlipUptime(uptimeMs: Long): Long =
+    (uptimeMs / CURSOR_BLINK_MS + 1L) * CURSOR_BLINK_MS
+
 /**
- * THE shared icon ticker (hard budget: never one animator per view). A single
- * infinite [ValueAnimator] drives every attached [StateIconView] through this
- * attach-registry: started on the first attach, cancelled on the last detach;
- * each view unregisters on its own detach.
+ * THE shared icon clock (hard budget: never one animator per view). Only
+ * visibly-animating icons register: WORKING glyphs get one infinite
+ * [ValueAnimator] frame loop, BACKGROUND cursors get a single wake-up posted at
+ * their next blink boundary ([cursorNextFlipUptime]) — never per-frame polls.
+ * Static glyphs (IDLE / NEEDS_YOU) never register, so a screen of them runs
+ * zero clock callbacks and no animator at all.
  */
 internal object StateIconTicker {
 
-    private val views = ArrayList<StateIconView>(8)
+    private val working = ArrayList<StateIconView>(4)
+    private val cursors = ArrayList<StateIconView>(4)
     private var animator: ValueAnimator? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private var cursorWakeAt = 0L
+    private var clockCount = 0L
+
+    private val cursorWake = Runnable {
+        cursorWakeAt = 0L
+        val now = SystemClock.uptimeMillis()
+        for (i in 0 until cursors.size) {
+            clockCount++
+            cursors[i].tick(now)
+        }
+        if (cursors.isNotEmpty()) scheduleCursorWake()
+    }
+
+    /** Test hook: icon-clock callbacks delivered to icons (no logging). */
+    internal fun clockCallbacks(): Long = clockCount
+
+    /** Test hook: uptime of the pending cursor blink wake, 0 when none. */
+    internal fun nextCursorWakeUptime(): Long = cursorWakeAt
 
     fun register(v: StateIconView) {
-        views.add(v)
-        if (views.size == 1) start()
+        when (v.icon) {
+            StateIcon.WORKING -> {
+                if (!working.contains(v)) {
+                    working.add(v)
+                    if (working.size == 1) startFrames()
+                }
+            }
+            StateIcon.BACKGROUND -> {
+                if (!cursors.contains(v)) {
+                    cursors.add(v)
+                    if (cursors.size == 1) scheduleCursorWake()
+                }
+            }
+            // Static glyphs never need the clock.
+            StateIcon.IDLE, StateIcon.NEEDS_YOU -> Unit
+        }
     }
 
     fun unregister(v: StateIconView) {
-        views.remove(v)
-        if (views.isEmpty()) stop()
+        val hadWorking = working.remove(v)
+        val hadCursors = cursors.remove(v)
+        if (hadWorking && working.isEmpty()) stopFrames()
+        if (hadCursors && cursors.isEmpty()) {
+            handler.removeCallbacks(cursorWake)
+            cursorWakeAt = 0L
+        }
     }
 
-    /** Test hook: attached icon count. */
-    internal fun activeCount(): Int = views.size
+    /** Test hook: clock-registered icon count. */
+    internal fun activeCount(): Int = working.size + cursors.size
 
-    /** Test hook: whether the one shared animator is running. */
-    internal fun isRunning(): Boolean = animator != null
+    /** Test hook: whether the shared clock has any demand (frame loop or blink wake). */
+    internal fun isRunning(): Boolean = animator != null || cursorWakeAt != 0L
 
-    private fun start() {
+    private fun startFrames() {
         animator = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = WORKING_TURN_MS
             repeatCount = ValueAnimator.INFINITE
             interpolator = LinearInterpolator()
             addUpdateListener {
                 val now = SystemClock.uptimeMillis()
-                for (i in 0 until views.size) views[i].tick(now)
+                for (i in 0 until working.size) {
+                    clockCount++
+                    working[i].tick(now)
+                }
             }
             start()
         }
     }
 
-    private fun stop() {
+    private fun stopFrames() {
         animator?.cancel()
         animator = null
+    }
+
+    private fun scheduleCursorWake() {
+        val now = SystemClock.uptimeMillis()
+        val at = cursorNextFlipUptime(now)
+        cursorWakeAt = at
+        handler.postDelayed(cursorWake, at - now)
     }
 }
 
@@ -115,11 +179,13 @@ internal object StateIconTicker {
  * One tinted state glyph. Draws the vector drawable for [icon]: WORKING
  * rotates one turn / 2.4 s and scale-pulses 0.9..1.0; BACKGROUND draws the
  * terminal plus its blinking `_` cursor (the vector has no `_`); IDLE and
- * NEEDS_YOU are static. Only this view (and its icon peers) invalidate per frame, all off
- * the one shared [StateIconTicker]. contentDescription carries the state word
- * (or [desc] like "2 working").
+ * NEEDS_YOU are static. Only visibly-animating icons join the shared
+ * [StateIconTicker] (visible AND animated: static glyphs and hidden panes cost
+ * zero clock callbacks) and un-register on window, ancestor, overlay (detach)
+ * or lifecycle (window) visibility changes and on static glyph switches.
+ * contentDescription carries the state word (or [desc] like "2 working").
  */
-class StateIconView @JvmOverloads constructor(
+open class StateIconView @JvmOverloads constructor(
     context: Context,
     icon: StateIcon,
     color: Int = stateIconColor(icon),
@@ -140,6 +206,13 @@ class StateIconView @JvmOverloads constructor(
             if (field == value) return
             field = value
             refreshGlyph()
+            // Re-route the clock: static switches unregister, animated ones
+            // re-register into the right bucket.
+            if (registered) {
+                registered = false
+                StateIconTicker.unregister(this)
+            }
+            syncTicker()
         }
 
     /** Tint (state colour); rebinds re-tint the drawable. */
@@ -160,6 +233,9 @@ class StateIconView @JvmOverloads constructor(
 
     private var glyph: Drawable? = null
     private var cursorVisible = true
+    private var workingStep = -1L
+    private var registered = false
+    private var windowHidden = false
 
     init {
         contentDescription = desc ?: icon.word
@@ -187,20 +263,62 @@ class StateIconView @JvmOverloads constructor(
         )
     }
 
+    /** Join the shared clock only while visibly animating. */
+    private fun syncTicker() {
+        // isAttachedToWindow first: visibility callbacks can fire mid-construction.
+        val should = isAttachedToWindow && isShown && !windowHidden && isAnimatedIcon(icon)
+        if (should == registered) return
+        registered = should
+        if (should) {
+            if (icon == StateIcon.BACKGROUND) {
+                cursorVisible = cursorOn(SystemClock.uptimeMillis())
+            }
+            StateIconTicker.register(this)
+        } else {
+            StateIconTicker.unregister(this)
+        }
+    }
+
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        StateIconTicker.register(this)
+        syncTicker()
     }
 
     override fun onDetachedFromWindow() {
-        StateIconTicker.unregister(this)
+        if (registered) {
+            registered = false
+            StateIconTicker.unregister(this)
+        }
         super.onDetachedFromWindow()
     }
 
-    /** Shared-ticker frame: update only what the icon animates. */
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        windowHidden = visibility != View.VISIBLE
+        syncTicker()
+    }
+
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        syncTicker()
+    }
+
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        super.onVisibilityAggregated(isVisible)
+        syncTicker()
+    }
+
+    /** Shared-clock delivery (working frame / cursor blink wake). */
     fun tick(uptimeMs: Long) {
         when (icon) {
-            StateIcon.WORKING -> invalidate()
+            StateIcon.WORKING -> {
+                // Draw only when the 100 ms step changes (see WORKING_STEP_MS).
+                val step = (uptimeMs % WORKING_TURN_MS) / WORKING_STEP_MS
+                if (step != workingStep) {
+                    workingStep = step
+                    invalidate()
+                }
+            }
             StateIcon.BACKGROUND -> {
                 val on = cursorOn(uptimeMs)
                 if (on != cursorVisible) {

@@ -26,7 +26,7 @@ object SessionPresentation {
     /** G19: outside taps are ignored this long after the action row opens. */
     const val ACTIONS_DISMISS_GUARD_MS = 400L
 
-    private const val IDLE_SLEEP_MS = 60L * 60_000L
+    const val IDLE_SLEEP_MS = 60L * 60_000L
 
     // ------------------------------------------------------------- C5.2 decay
 
@@ -609,12 +609,52 @@ object SessionPresentation {
         val dimmed: Boolean,
     )
 
+    /** F2: one ordering + grouping pass over the wire sessions. */
+    data class Ordering(val sorted: List<Session>, val groups: List<ProjectGroup>)
+
+    /**
+     * F2: [sorted] + [groupProjects] are computed ONCE per data change or
+     * effective-state/animation transition (see [structuralKey]) — a tick
+     * with unchanged [structuralKey] reuses the previous pass. [computes]
+     * counts the real passes (tests pin it).
+     */
+    class OrderingCache {
+        var computes: Int = 0
+            private set
+
+        private var key: List<List<Any>>? = null
+        private var value: Ordering? = null
+
+        fun update(sessions: List<Session>, nowMs: Long): Ordering {
+            val k = structuralKey(sessions, nowMs)
+            val cached = value
+            if (cached != null && k == key) return cached
+            val sorted = sorted(sessions, nowMs)
+            val o = Ordering(sorted, groupProjects(sorted))
+            key = k
+            value = o
+            computes++
+            return o
+        }
+    }
+
+    /**
+     * F2: everything of the presentation that is structural — the data, the
+     * decayed state and the animation stem (which flips at the 60 min idle
+     * sleep). Equal keys mean identical ordering/grouping/tile structure, so
+     * only the ticking time labels can differ.
+     */
+    fun structuralKey(sessions: List<Session>, nowMs: Long): List<List<Any>> =
+        sessions.map { listOf(it, effectiveState(it, nowMs), animationFor(it, false, nowMs)) }
+
     /**
      * Tiles for one level/page plus the pager tile (G14). [pinned] pins
      * project tiles to the FRONT of the home grid (G12/G13), each group's own
      * urgency/recency order preserved inside the pinned and unpinned groups.
      * [actionsFor] is the home-level project tile currently showing the G19
-     * action row (null = none).
+     * action row (null = none). F2: the page is sliced BEFORE the tiles are
+     * formatted — only the visible slice pays title/ago/chips/text work — and
+     * a cached [ordering] (F2) skips the repeat sort/group pass.
      */
     fun gridModel(
         sessions: List<Session>,
@@ -626,32 +666,46 @@ object SessionPresentation {
         actionsFor: String? = null,
         nowMs: Long,
         zone: ZoneId = ZoneId.systemDefault(),
+        ordering: Ordering? = null,
     ): GridModel {
-        val sorted = sorted(sessions, nowMs)
+        val ord = ordering ?: run {
+            val s = sorted(sessions, nowMs)
+            Ordering(s, groupProjects(s))
+        }
+        val sorted = ord.sorted
         val projectLevel = level as? GridLevel.Project
         val pool = if (projectLevel != null) {
             sorted.filter { projectFolder(it.project) == projectLevel.name }
         } else {
             sorted
         }
-        val items: List<Tile> = if (projectLevel != null) {
-            pool.map { sessionTile(it, selectedId, nowMs, zone) }
+        val groups = if (projectLevel != null) {
+            emptyList()
         } else {
-            // G8: [selectedId] is the selected PROJECT name at the home level
-            // (a project tile tap selects only; it never opens the level).
-            pinFirst(groupProjects(sorted), pinned).map {
-                projectTile(it, selectedId, pinned, actionsFor, nowMs, zone)
-            }
+            pinFirst(ord.groups, pinned)
         }
+        val itemCount = if (projectLevel != null) pool.size else groups.size
         val plan = pagePlan(
-            items.size,
+            itemCount,
             page,
             GRID_SLOTS,
             if (projectLevel != null) "sessions" else "projects",
         )
+        // F2: format ONLY the visible slice (was: every tile, then subList).
+        val tiles: List<Tile> = if (projectLevel != null) {
+            (plan.from until plan.from + plan.count).map {
+                sessionTile(pool[it], selectedId, nowMs, zone)
+            }
+        } else {
+            // G8: [selectedId] is the selected PROJECT name at the home level
+            // (a project tile tap selects only; it never opens the level).
+            (plan.from until plan.from + plan.count).map {
+                projectTile(groups[it], selectedId, pinned, actionsFor, nowMs, zone)
+            }
+        }
         return GridModel(
             level = level,
-            tiles = items.subList(plan.from, plan.from + plan.count),
+            tiles = tiles,
             pager = plan.pager,
             projectName = projectLevel?.name ?: "",
             projectSummary = if (projectLevel != null) {
@@ -659,7 +713,7 @@ object SessionPresentation {
             } else {
                 ""
             },
-            itemCount = items.size,
+            itemCount = itemCount,
             dimmed = offline,
         )
     }
@@ -744,6 +798,61 @@ object SessionPresentation {
         val seconds = ((nowMs - ts) / 1000.0).coerceAtLeast(0.0)
         return if (seconds < 1.0) "just now" else ago(seconds)
     }
+
+    /**
+     * F11: ms until [tileAgo]/[ago] would render a different string — second
+     * marks while the age shows seconds ("12s"/"just now"), minute marks after.
+     * Past boundary (negative age, clock skew) is clamped to age 0 and returns
+     * 1 s — at least one normal tick step (>= [MIN_TICK_MS]), never 0/1; the
+     * caller clamps the composed delay anyway. Visible labels are unaffected.
+     */
+    fun tileAgoChangeMs(ageMs: Long): Long {
+        val a = ageMs.coerceAtLeast(0L)
+        return if (a < 60_000L) {
+            if (a < 1_000L) 1_000L - a else 1_000L - a % 1_000L
+        } else {
+            60_000L - a % 60_000L
+        }
+    }
+
+    /**
+     * F11: ms until the rail Turn duration ("12s" / "2m 3s" / "1h 4m") would
+     * render a different string — second marks below an hour, minute marks above.
+     * Past boundary (negative turn, clock skew) is clamped to 0 and returns
+     * 1 s — at least one normal tick step (>= [MIN_TICK_MS]), never 0/1; the
+     * caller clamps the composed delay anyway. Visible labels are unaffected.
+     */
+    fun turnChangeMs(turnMs: Long): Long {
+        val t = turnMs.coerceAtLeast(0L)
+        return if (t < 3_600_000L) 1_000L - t % 1_000L else 60_000L - t % 60_000L
+    }
+
+    // --------------------------------------- F11 perf: tick re-arm floor
+
+    /**
+     * F11 perf floor: no tick ever re-arms below one normal step. The single
+     * clamp at the return of [dev.xperia.aidock.ui.HomeActivity.nextTickDelayMs]
+     * keeps a past boundary or sub-frame remainder from busy-spinning the main
+     * thread at 1 ms (measured: 9.3% -> 62% idle CPU).
+     */
+    const val MIN_TICK_MS = 250L
+
+    /**
+     * F11 perf: the min-term for one display boundary [boundaryInMs] away.
+     * A boundary in the past (<= 0) is "due now, already handled by this
+     * tick" (the tick renders before re-arming) and is dropped — it must
+     * never force a sub-frame re-arm; the old `.coerceAtLeast(1L)` sites
+     * busy-spun at 1 ms. A future boundary schedules exactly up to itself.
+     * Composed delays are floored at [MIN_TICK_MS] by [clampTickMs].
+     */
+    fun boundaryDelayMs(boundaryInMs: Long): Long =
+        if (boundaryInMs > 0) boundaryInMs else Long.MAX_VALUE
+
+    /**
+     * F11 perf: the one clamp — every delay the tick scheduler returns is at
+     * least [MIN_TICK_MS], whatever past boundary or tiny remainder fed it.
+     */
+    fun clampTickMs(delayMs: Long): Long = delayMs.coerceAtLeast(MIN_TICK_MS)
 
     // ------------------------------------------------ C5.4 rail-ready values
 
