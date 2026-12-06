@@ -39,9 +39,9 @@ class ClawdClockGatingTest {
     /** Counts its own redraws so hidden/covered creatures can be proven silent. */
     private class CountingClawd(context: Context) : ClawdView(context) {
         var invalidations = 0
-        override fun postInvalidateOnAnimation() {
+        override fun invalidate() {
             invalidations++
-            super.postInvalidateOnAnimation()
+            super.invalidate()
         }
     }
 
@@ -243,11 +243,10 @@ class ClawdClockGatingTest {
         a.setContentView(root)
         layout(root, 200, 200)
         clawd.onEntryReady(entry())
-        assertEquals(0L, clawd.phaseMs) // first participant: phase group 0
 
         ClawdTicker.advanceForTest(0)
         assertEquals(0, clawd.lastFrameIndex)
-        // 20 fps x 4 looping frames, sampled every 50 ms: unchanged shipped sequence
+        // 20 fps x 4 looping frames, sampled at the 50 ms test step: frame index follows elapsed time
         val seq = intArrayOf(1, 2, 3, 0, 1, 2, 3, 0)
         for (i in seq.indices) {
             ClawdTicker.advanceForTest(50)
@@ -256,7 +255,7 @@ class ClawdClockGatingTest {
     }
 
     @Test
-    fun phaseSplit25msUnchanged() {
+    fun participantsShareOneClockStepWithoutPhaseOffsets() {
         val a = activity()
         val root = FrameLayout(a)
         val v1 = creature(a)
@@ -267,19 +266,16 @@ class ClawdClockGatingTest {
         layout(root, 200, 200)
         v1.onEntryReady(entry())
         v2.onEntryReady(entry())
-        // two phase groups 25 ms apart: views.size % 2 * 25 ms
-        assertEquals(0L, v1.phaseMs)
-        assertEquals(25L, v2.phaseMs)
 
+        // one shared step: both creatures advance together, same frame index
         ClawdTicker.advanceForTest(0)
         assertEquals(0, v1.lastFrameIndex)
-        assertEquals(0, v2.lastFrameIndex) // frameAt(25 ms) is still frame 0
-        val v1Seq = intArrayOf(0, 1, 1, 2, 2, 3, 3, 0)
-        val v2Seq = intArrayOf(1, 1, 2, 2, 3, 3, 0, 0) // half-frame offset at 20 fps
-        for (i in v1Seq.indices) {
-            ClawdTicker.advanceForTest(25)
-            assertEquals("v1 at tick $i", v1Seq[i], v1.lastFrameIndex)
-            assertEquals("v2 at tick $i", v2Seq[i], v2.lastFrameIndex)
+        assertEquals(0, v2.lastFrameIndex)
+        val seq = intArrayOf(1, 2, 3, 0, 1, 2, 3, 0)
+        for (i in seq.indices) {
+            ClawdTicker.advanceForTest(50)
+            assertEquals("v1 at step $i", seq[i], v1.lastFrameIndex)
+            assertEquals("v2 at step $i", seq[i], v2.lastFrameIndex)
         }
     }
 

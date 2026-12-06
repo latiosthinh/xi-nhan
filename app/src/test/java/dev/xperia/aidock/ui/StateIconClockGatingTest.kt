@@ -2,7 +2,6 @@ package dev.xperia.aidock.ui
 
 import android.app.Activity
 import android.content.Context
-import android.os.Looper
 import android.os.SystemClock
 import android.view.View
 import android.widget.FrameLayout
@@ -14,9 +13,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import java.time.Duration
 
 /**
  * U2 icon clock gating: only visibly-animating icons join the shared
@@ -53,9 +50,21 @@ class StateIconClockGatingTest {
     private fun icon(activity: Activity, icon: StateIcon): CountingIconView =
         CountingIconView(activity, icon).also { created.add(it) }
 
-    private fun settle() = shadowOf(Looper.getMainLooper()).idle()
+    private var manualNs = 5_000_000_000L
 
-    private fun idle(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
+    /**
+     * Drives the shared clock by hand. Robolectric re-posts a frame callback at
+     * zero delay when one is posted from a frame, so idleFor() never returns
+     * while a clock subscriber exists; stepping the clock directly keeps the
+     * 12 fps cadence exact and the test finite.
+     */
+    private fun idle(ms: Long) {
+        val stepMs = AnimClock.STEP_NS / 1_000_000L
+        repeat(((ms + stepMs - 1) / stepMs).toInt()) {
+            manualNs += AnimClock.STEP_NS
+            SharedAnimClock.clock.onFrame(manualNs)
+        }
+    }
 
     @Test
     fun staticOnlyScreenRunsZeroIconClockCallbacks() {
@@ -80,7 +89,6 @@ class StateIconClockGatingTest {
         val v = icon(a, StateIcon.WORKING)
         parent.addView(v)
         a.setContentView(parent)
-        settle()
 
         val clock0 = StateIconTicker.clockCallbacks()
         val inv0 = v.invalidations
@@ -161,32 +169,19 @@ class StateIconClockGatingTest {
     }
 
     @Test
-    fun cursorWakesAtBlinkBoundaryNotEveryFrame() {
+    fun cursorRidesTheSharedClockAtTwelveFps() {
         val a = activity()
         val parent = FrameLayout(a)
         val v = icon(a, StateIcon.BACKGROUND)
         parent.addView(v)
         a.setContentView(parent)
 
-        val now = SystemClock.uptimeMillis()
-        val scheduled = StateIconTicker.nextCursorWakeUptime()
-        assertEquals("wake scheduled at the blink boundary", cursorNextFlipUptime(now), scheduled)
-
-        settle()
         val clock0 = StateIconTicker.clockCallbacks()
-        val inv0 = v.invalidations
-        idle(scheduled - SystemClock.uptimeMillis() - 1)
-        assertEquals("no per-frame polls before the boundary", 0, StateIconTicker.clockCallbacks() - clock0)
-        assertEquals(0, v.invalidations - inv0)
-
-        idle(2)
-        assertEquals("exactly one clock callback at the boundary", 1, StateIconTicker.clockCallbacks() - clock0)
-        assertEquals("cursor flips once at the boundary", 1, v.invalidations - inv0)
-
-        val next = StateIconTicker.nextCursorWakeUptime()
-        assertEquals(cursorNextFlipUptime(scheduled), next)
-        idle(next - SystemClock.uptimeMillis() + 1)
-        assertEquals("one clock callback per blink boundary", 2, StateIconTicker.clockCallbacks() - clock0)
+        val steps0 = SharedAnimClock.clock.steps()
+        idle(1_000)
+        val steps = SharedAnimClock.clock.steps() - steps0
+        assertTrue("12 fps: got $steps shared steps in 1 s", steps in 10L..14L)
+        assertEquals("one cursor delivery per shared step", steps, StateIconTicker.clockCallbacks() - clock0)
     }
 }
 

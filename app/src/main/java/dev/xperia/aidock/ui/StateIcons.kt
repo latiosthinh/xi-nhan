@@ -1,17 +1,13 @@
 package dev.xperia.aidock.ui
 
-import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.drawable.Drawable
-import android.os.Handler
-import android.os.Looper
 import android.os.SystemClock
 import android.util.AttributeSet
 import android.view.View
-import android.view.animation.LinearInterpolator
 import dev.xperia.aidock.data.SessionState
 import kotlin.math.cos
 
@@ -55,8 +51,8 @@ private fun isAnimatedIcon(icon: StateIcon): Boolean =
 /** Working glyph: one slow turn per 2.4 s. */
 const val WORKING_TURN_MS = 2400L
 
-/** Working glyph redraw step: 10 redraws/s instead of one per vsync (perf). */
-const val WORKING_STEP_MS = 100L
+/** Working glyph redraw step: one shared-clock step (12 fps). */
+const val WORKING_STEP_MS = AnimClock.STEP_NS / 1_000_000L
 
 /** Terminal cursor: 1 Hz blink (500 ms on, 500 ms off). */
 const val CURSOR_BLINK_MS = 500L
@@ -79,99 +75,59 @@ fun cursorNextFlipUptime(uptimeMs: Long): Long =
     (uptimeMs / CURSOR_BLINK_MS + 1L) * CURSOR_BLINK_MS
 
 /**
- * THE shared icon clock (hard budget: never one animator per view). Only
- * visibly-animating icons register: WORKING glyphs get one infinite
- * [ValueAnimator] frame loop, BACKGROUND cursors get a single wake-up posted at
- * their next blink boundary ([cursorNextFlipUptime]) — never per-frame polls.
- * Static glyphs (IDLE / NEEDS_YOU) never register, so a screen of them runs
- * zero clock callbacks and no animator at all.
+ * THE icon clock, on the shared 12 fps [SharedAnimClock] (never one animator
+ * per view). Only visibly-animating icons register: WORKING and BACKGROUND
+ * glyphs. Each clock step redraws the ones whose frame changed. Static glyphs
+ * (IDLE / NEEDS_YOU) never register, so a screen of them costs zero clock
+ * callbacks.
  */
-internal object StateIconTicker {
+internal object StateIconTicker : AnimSubscriber {
 
     private val working = ArrayList<StateIconView>(4)
     private val cursors = ArrayList<StateIconView>(4)
-    private var animator: ValueAnimator? = null
-    private val handler = Handler(Looper.getMainLooper())
-    private var cursorWakeAt = 0L
+    private var subscribed = false
     private var clockCount = 0L
-
-    private val cursorWake = Runnable {
-        cursorWakeAt = 0L
-        val now = SystemClock.uptimeMillis()
-        for (i in 0 until cursors.size) {
-            clockCount++
-            cursors[i].tick(now)
-        }
-        if (cursors.isNotEmpty()) scheduleCursorWake()
-    }
 
     /** Test hook: icon-clock callbacks delivered to icons (no logging). */
     internal fun clockCallbacks(): Long = clockCount
 
-    /** Test hook: uptime of the pending cursor blink wake, 0 when none. */
-    internal fun nextCursorWakeUptime(): Long = cursorWakeAt
-
     fun register(v: StateIconView) {
         when (v.icon) {
-            StateIcon.WORKING -> {
-                if (!working.contains(v)) {
-                    working.add(v)
-                    if (working.size == 1) startFrames()
-                }
-            }
-            StateIcon.BACKGROUND -> {
-                if (!cursors.contains(v)) {
-                    cursors.add(v)
-                    if (cursors.size == 1) scheduleCursorWake()
-                }
-            }
+            StateIcon.WORKING -> if (!working.contains(v)) working.add(v)
+            StateIcon.BACKGROUND -> if (!cursors.contains(v)) cursors.add(v)
             // Static glyphs never need the clock.
-            StateIcon.IDLE, StateIcon.NEEDS_YOU -> Unit
+            StateIcon.IDLE, StateIcon.NEEDS_YOU -> return
+        }
+        if (!subscribed) {
+            subscribed = true
+            SharedAnimClock.clock.subscribe(this)
         }
     }
 
     fun unregister(v: StateIconView) {
-        val hadWorking = working.remove(v)
-        val hadCursors = cursors.remove(v)
-        if (hadWorking && working.isEmpty()) stopFrames()
-        if (hadCursors && cursors.isEmpty()) {
-            handler.removeCallbacks(cursorWake)
-            cursorWakeAt = 0L
+        working.remove(v)
+        cursors.remove(v)
+        if (working.isEmpty() && cursors.isEmpty() && subscribed) {
+            subscribed = false
+            SharedAnimClock.clock.unsubscribe(this)
         }
     }
 
     /** Test hook: clock-registered icon count. */
     internal fun activeCount(): Int = working.size + cursors.size
 
-    /** Test hook: whether the shared clock has any demand (frame loop or blink wake). */
-    internal fun isRunning(): Boolean = animator != null || cursorWakeAt != 0L
+    /** Test hook: whether the icon ticker is on the shared clock. */
+    internal fun isRunning(): Boolean = subscribed
 
-    private fun startFrames() {
-        animator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = WORKING_TURN_MS
-            repeatCount = ValueAnimator.INFINITE
-            interpolator = LinearInterpolator()
-            addUpdateListener {
-                val now = SystemClock.uptimeMillis()
-                for (i in 0 until working.size) {
-                    clockCount++
-                    working[i].tick(now)
-                }
-            }
-            start()
+    override fun onAnimStep(uptimeMs: Long, deltaMs: Long) {
+        for (i in 0 until working.size) {
+            clockCount++
+            working[i].tick(uptimeMs)
         }
-    }
-
-    private fun stopFrames() {
-        animator?.cancel()
-        animator = null
-    }
-
-    private fun scheduleCursorWake() {
-        val now = SystemClock.uptimeMillis()
-        val at = cursorNextFlipUptime(now)
-        cursorWakeAt = at
-        handler.postDelayed(cursorWake, at - now)
+        for (i in 0 until cursors.size) {
+            clockCount++
+            cursors[i].tick(uptimeMs)
+        }
     }
 }
 
@@ -312,7 +268,7 @@ open class StateIconView @JvmOverloads constructor(
     fun tick(uptimeMs: Long) {
         when (icon) {
             StateIcon.WORKING -> {
-                // Draw only when the 100 ms step changes (see WORKING_STEP_MS).
+                // Draw only when the shared-clock step changes (see WORKING_STEP_MS).
                 val step = (uptimeMs % WORKING_TURN_MS) / WORKING_STEP_MS
                 if (step != workingStep) {
                     workingStep = step

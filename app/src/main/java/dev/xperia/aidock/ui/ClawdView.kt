@@ -5,7 +5,6 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
 import android.util.AttributeSet
-import android.view.Choreographer
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
@@ -24,11 +23,11 @@ import dev.xperia.aidock.data.frameAt
  * No background is painted: the host tile colour shows through the
  * transparent atlas cells.
  *
- * Frame clock: ONE process-wide [ClawdTicker] advances every VISIBLE,
- * DRAWABLE and ADVANCING participant — shown, atlas-ready, non-terminal, and
- * not fully occluded — and requests draws via postInvalidateOnAnimation(), so
- * all clawd draws batch into a single vsync traversal instead of N
- * independent Handler timers at N separate phases. A view only invalidates
+ * Frame clock: [ClawdTicker] rides the shared 12 fps [SharedAnimClock] and
+ * advances every VISIBLE, DRAWABLE and ADVANCING participant — shown,
+ * atlas-ready, non-terminal, and not fully occluded — and requests draws via
+ * postInvalidateOnAnimation(), so all clawd draws batch into one vsync
+ * traversal (no per-view timers, no phase offsets). A view only invalidates
  * when its frame index actually changes, so the shipped fps/frame counts are
  * unchanged. Creatures under an opaque overlay (e.g. the modal banner) leave
  * the clock and cost zero callbacks; a merely translucent or partial cover
@@ -66,12 +65,6 @@ open class ClawdView @JvmOverloads constructor(
     /** Current animation frame, -1 until the first advance/draw (test-readable). */
     internal var lastFrameIndex = -1
 
-    /**
-     * Animation-phase offset within the 20 fps frame period: spreads per-view
-     * frame changes across ticks so one vsync never redraws every clawd at
-     * once (fps and frame counts unchanged). Assigned at first attach.
-     */
-    internal var phaseMs = 0L
 
     private var treeObserver: ViewTreeObserver? = null
 
@@ -190,10 +183,13 @@ open class ClawdView @JvmOverloads constructor(
         elapsedMs += deltaMs
         val e = entry ?: return
         val m = e.manifest
-        val index = frameAt(elapsedMs + phaseMs, m.fps, m.frameCount, m.loop)
+        val index = frameAt(elapsedMs, m.fps, m.frameCount, m.loop)
         if (index != lastFrameIndex) {
             lastFrameIndex = index
-            postInvalidateOnAnimation()
+            // Direct invalidate: we already run inside the shared clock's frame
+            // callback, so this draws in this vsync. postInvalidateOnAnimation
+            // would defer the draw one vsync and double the frame rate.
+            invalidate()
         }
         if (!m.loop && index == m.frameCount - 1) updateClock() // terminal frame leaves the clock
     }
@@ -249,7 +245,7 @@ open class ClawdView @JvmOverloads constructor(
         val m = e.manifest
         if (width <= 0 || height <= 0) return
 
-        val index = frameAt(elapsedMs + phaseMs, m.fps, m.frameCount, m.loop)
+        val index = frameAt(elapsedMs, m.fps, m.frameCount, m.loop)
 
         // G20/G11: the placement rule owns the scale and the anchor — one
         // G20 scale for every tile animation, whole-pixel dest rects, torso
@@ -285,20 +281,16 @@ open class ClawdView @JvmOverloads constructor(
 }
 
 /**
- * Process-wide clawd frame clock: a single Choreographer callback advancing
- * every participating [ClawdView] on each vsync (main thread only). Self-stops
- * when no participant remains. Perf (U7): vsync-driven so frame changes
- * quantise onto real frame boundaries — a Handler tick beats against the
- * 16.7 ms vsync and occasionally lands two redraws back-to-back, which queue
- * on the GPU and cost double (the measured 13-15 ms jank cluster).
+ * Clawd participant set on the shared 12 fps [SharedAnimClock]: every
+ * VISIBLE creature is advanced in the same clock step, so all clawd draws
+ * batch into one vsync traversal and their frame changes never drift apart.
+ * Self-leaves the clock when no participant remains (main thread only).
  */
-internal object ClawdTicker {
+internal object ClawdTicker : AnimSubscriber {
 
-    private val choreographer = Choreographer.getInstance()
     private val views = ArrayList<ClawdView>(16)
     private val scratch = ArrayList<ClawdView>(16)
-    private var lastNanos = 0L
-    private var running = false
+    private var subscribed = false
     private var clockCount = 0L
 
     /** Test hook: advanceClock deliveries made to participants (no logging). */
@@ -307,10 +299,10 @@ internal object ClawdTicker {
     /** Test hook: participants currently on the clock. */
     internal fun registeredParticipants(): Int = views.size
 
-    /** Test hook: whether a Choreographer frame callback is pending. */
-    internal fun isRunning(): Boolean = running
+    /** Test hook: whether the ticker is on the shared clock. */
+    internal fun isRunning(): Boolean = subscribed
 
-    /** Test hook: one clock pass with a synthetic delta (no Choreographer). */
+    /** Test hook: one clock pass with a synthetic delta (no frame callback). */
     internal fun advanceForTest(deltaMs: Long) = advanceAll(deltaMs)
 
     private fun advanceAll(deltaMs: Long) {
@@ -324,45 +316,22 @@ internal object ClawdTicker {
         scratch.clear()
     }
 
-    private val frameCallback = object : Choreographer.FrameCallback {
-        override fun doFrame(frameTimeNanos: Long) {
-            if (views.isEmpty()) {
-                running = false
-                return
-            }
-            val deltaMs = if (lastNanos == 0L) 0L else (frameTimeNanos - lastNanos) / 1_000_000L
-            lastNanos = frameTimeNanos
-            advanceAll(deltaMs)
-            if (views.isEmpty()) {
-                running = false
-                return
-            }
-            choreographer.postFrameCallback(this)
-        }
-    }
+    override fun onAnimStep(uptimeMs: Long, deltaMs: Long) = advanceAll(deltaMs)
 
     fun attach(v: ClawdView) {
         if (views.contains(v)) return
-        if (views.isEmpty()) {
-            lastNanos = 0L
-            running = true
-            choreographer.postFrameCallback(frameCallback)
-        }
-        // Perf (U7): two phase groups 25 ms apart. Both groups keep 20 fps per
-        // view while the group redraws interleave one vsync apart; measured on
-        // the dock this beat both the fine spread (back-to-back redraws queue
-        // on the GPU) and full lockstep (single heavy frames), landing the
-        // calm windows at 2-3% janky. fps, frame counts, integer drawing,
-        // body centring and clipping are all unchanged.
-        v.phaseMs = (views.size % 2) * 25L
         views.add(v)
+        if (!subscribed) {
+            subscribed = true
+            SharedAnimClock.clock.subscribe(this)
+        }
     }
 
     fun detach(v: ClawdView) {
-        views.remove(v)
-        if (views.isEmpty() && running) {
-            running = false
-            choreographer.removeFrameCallback(frameCallback)
+        if (!views.remove(v)) return
+        if (views.isEmpty() && subscribed) {
+            subscribed = false
+            SharedAnimClock.clock.unsubscribe(this)
         }
     }
 }

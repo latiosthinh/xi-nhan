@@ -931,6 +931,7 @@ class HomeActivity : Activity(), ApiClient.Listener {
         if (visibilityGate.setVisible(true)) renderNow()
         handler.removeCallbacks(tickRunnable)
         handler.post(tickRunnable)
+        SharedAnimClock.clock.resume()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -1075,6 +1076,7 @@ class HomeActivity : Activity(), ApiClient.Listener {
         // no listener-driven renders touch hidden views until the one catch-up.
         visibilityGate.setVisible(false)
         handler.removeCallbacks(tickRunnable)
+        SharedAnimClock.clock.pause()
         BannerHost.unregister(this)
         super.onPause()
     }
