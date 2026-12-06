@@ -711,6 +711,9 @@ class GlyphView @JvmOverloads constructor(
  * with the caller; button taps are reported through [setOnOpenClick] /
  * [setOnSessionsClick] / [setOnEndClick].
  */
+/** Bind-cache sentinel: "never bound yet", distinct from a bound null. */
+private val UNBOUND = Any()
+
 /** G27 tab strip: the tab cell plus its three styled parts (F7: diffed fields). */
 private class TabViews(
     val tab: RailTab,
@@ -719,12 +722,13 @@ private class TabViews(
     val pill: TextView,
     val underline: View,
 ) {
-    var boundLabel: String? = null
-    var boundColor: Int? = null
-    var boundUnderline: Boolean? = null
-    var boundPill: String? = null
-    var boundDesc: String? = null
-    var boundEnabled: Boolean? = null
+    // UNBOUND, not null: the first bind must always write, even a null pill.
+    var boundLabel: Any? = UNBOUND
+    var boundColor: Any? = UNBOUND
+    var boundUnderline: Any? = UNBOUND
+    var boundPill: Any? = UNBOUND
+    var boundDesc: Any? = UNBOUND
+    var boundEnabled: Any? = UNBOUND
 }
 
 /** G27 running row: the row plus the fields a rebind updates (F7: diffed). */
