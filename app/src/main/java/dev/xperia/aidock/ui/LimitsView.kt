@@ -155,6 +155,11 @@ val PCT_TEXT_GAP_DP = 36f / 3f      // pct column to text (18 CSS)
 val METER_TRACK_TOP_DP = PACE_TICK_H_DP + TICK_GAP_DP // 16 px
 val METER_BOTTOM_OVER_DP = 6f / 3f  // quarter-mark overhang below track  6 px
 val METER_HEIGHT_DP = METER_TRACK_TOP_DP + METER_TRACK_DP + METER_BOTTOM_OVER_DP // 28 px
+// G1: glow drawing room — the used-fill shadow is clipped to the MeterView
+// canvas (software layer), so the canvas is grown by this pad on each side and
+// the bar block (tick + track + overhang) stays at its exact layout position.
+// 24 px covers the shadow's fade (it reaches the background ~21 px out).
+val METER_GLOW_PAD_DP = 24f / 3f   // glow room, each side        24 px
 // D3 prototype gaps (device px): name-line box bottom -> track top = 22
 // (6 margin + 16 track offset); track bottom -> caption box top = 14
 // (6 bottom overhang + 8 caption margin).
@@ -627,11 +632,14 @@ class LimitsView @JvmOverloads constructor(
         rest.addView(line1, matchWrap())
 
         // B2: the meter needs a real fixed height or it measures 0.
+        // G1: the canvas grows by the glow pad on each side; the matching
+        // negative margins keep name line, meter line and caption where they
+        // were (layout unchanged, drawing room only).
         val meter = MeterView(context)
         rest.addView(
             meter,
-            LayoutParams(LayoutParams.MATCH_PARENT, dpf(METER_HEIGHT_DP)).apply {
-                topMargin = dpf(METER_TOP_DP)
+            LayoutParams(LayoutParams.MATCH_PARENT, dpf(METER_HEIGHT_DP + 2 * METER_GLOW_PAD_DP)).apply {
+                topMargin = dpf(METER_TOP_DP) - dpf(METER_GLOW_PAD_DP)
             },
         )
 
@@ -643,7 +651,7 @@ class LimitsView @JvmOverloads constructor(
         val capRight = text(CAPTION_DP, Theme.TEXT3, "")
         capRow.addView(capLeft, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         capRow.addView(capRight, wrapWrap())
-        rest.addView(capRow, matchWrap().apply { topMargin = dpf(CAPTION_TOP_DP) })
+        rest.addView(capRow, matchWrap().apply { topMargin = dpf(CAPTION_TOP_DP) - dpf(METER_GLOW_PAD_DP) })
 
         row.addView(
             rest,

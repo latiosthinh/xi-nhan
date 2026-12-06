@@ -15,9 +15,12 @@ import android.view.View
  * in a hollow dot, and a short even-pace tick above the line. Pure row maths
  * lives in LimitsView.kt (JVM-tested); this view only draws what it is told.
  * B2: fixed canvas height — WRAP_CONTENT measured 0 and nothing rendered.
- * D3: track top sits at METER_TRACK_TOP_DP from the canvas top (the 16 px
- * tick overhang); canvas = 16 + 6 + 6 = 28 px so the 14 px end dot and the
- * 6 px quarter-mark overhang never clip.
+ * D3: track top sits at METER_TRACK_TOP_DP from the content top (the 16 px
+ * tick overhang); content = 16 + 6 + 6 = 28 px so the 14 px end dot and the
+ * 6 px quarter-mark overhang never clip. G1: the canvas is the content plus
+ * METER_GLOW_PAD_DP of glow room on each side — the used-fill shadow is
+ * clipped to this view (software layer) and needs that room to fade out
+ * without a cut-off edge.
  */
 class MeterView @JvmOverloads constructor(
     context: Context,
@@ -74,8 +77,8 @@ class MeterView @JvmOverloads constructor(
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        // B2: real fixed height — tick overhang + track + bottom overhang.
-        val h = (METER_HEIGHT_DP * resources.displayMetrics.density + 0.5f).toInt()
+        // B2: real fixed height; G1: content + glow room on each side.
+        val h = (px(METER_HEIGHT_DP + 2 * METER_GLOW_PAD_DP) + 0.5f).toInt()
         super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY))
     }
 
@@ -84,8 +87,9 @@ class MeterView @JvmOverloads constructor(
         val inset = px(END_DOT_DP) / 2f
         val usable = width - 2 * inset
         if (usable <= 0f) return
-        // D3: known offset from the canvas top (tick overhang above the track).
-        val top = px(METER_TRACK_TOP_DP)
+        // D3: known offset from the content top (tick overhang above the track),
+        // G1: plus the glow room above it.
+        val top = px(METER_TRACK_TOP_DP + METER_GLOW_PAD_DP)
         val bottom = top + trackH
         val cy = top + trackH / 2f
 

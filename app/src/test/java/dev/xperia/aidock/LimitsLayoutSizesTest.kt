@@ -10,6 +10,7 @@ import dev.xperia.aidock.ui.END_DOT_DP
 import dev.xperia.aidock.ui.HEADER_PAD_BOTTOM_DP
 import dev.xperia.aidock.ui.LIMIT_NAME_DP
 import dev.xperia.aidock.ui.METER_BOTTOM_OVER_DP
+import dev.xperia.aidock.ui.METER_GLOW_PAD_DP
 import dev.xperia.aidock.ui.METER_HEIGHT_DP
 import dev.xperia.aidock.ui.METER_TOP_DP
 import dev.xperia.aidock.ui.METER_TRACK_DP
@@ -78,28 +79,41 @@ class LimitsLayoutSizesTest {
     /** D3: prototype gaps are derived from the canvas geometry, not raw margins. */
     @Test
     fun meterGapsAreDerivedFromCanvasGeometry() {
+        // G1: the meter canvas grows by the glow pad on each side and the
+        // layout margins shrink by the same pad, so every gap below is the
+        // prototype number and the meter line cannot move.
+        val meterTopMargin = METER_TOP_DP - METER_GLOW_PAD_DP
+        val trackTopInView = METER_GLOW_PAD_DP + METER_TRACK_TOP_DP
+        val captionTopMargin = CAPTION_TOP_DP - METER_GLOW_PAD_DP
+        val trackBottomInView = trackTopInView + METER_TRACK_DP
         // name-line box bottom -> TRACK top = top margin + track offset = 6 + 16.
         assertEquals(
             "name-line -> track top must be 22px",
             22,
-            px(METER_TOP_DP + METER_TRACK_TOP_DP),
+            px(meterTopMargin + trackTopInView),
         )
         // TRACK bottom -> caption box top = bottom overhang + caption margin = 6 + 8.
         assertEquals(
             "track bottom -> caption top must be 14px",
             14,
-            px(METER_BOTTOM_OVER_DP + CAPTION_TOP_DP),
+            px(METER_HEIGHT_DP + 2 * METER_GLOW_PAD_DP - trackBottomInView + captionTopMargin),
         )
-        // Canvas = tick overhang + track + bottom overhang = 16 + 6 + 6.
+        // Content = tick overhang + track + bottom overhang = 16 + 6 + 6.
         assertEquals(
-            "meter canvas must be 28px",
+            "meter content must be 28px",
             28,
             px(METER_TRACK_TOP_DP + METER_TRACK_DP + METER_BOTTOM_OVER_DP),
         )
         assertEquals(
-            "METER_HEIGHT_DP must equal the derived canvas height",
+            "METER_HEIGHT_DP must equal the derived content height",
             px(METER_TRACK_TOP_DP + METER_TRACK_DP + METER_BOTTOM_OVER_DP),
             px(METER_HEIGHT_DP),
+        )
+        // G1: the view canvas = content + glow room on each side.
+        assertEquals(
+            "meter canvas must be content + 2 x glow pad",
+            px(METER_HEIGHT_DP + 2 * METER_GLOW_PAD_DP),
+            px(METER_GLOW_PAD_DP + METER_TRACK_TOP_DP + METER_TRACK_DP + METER_BOTTOM_OVER_DP + METER_GLOW_PAD_DP),
         )
     }
 
