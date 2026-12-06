@@ -22,7 +22,7 @@ import time
 import uuid
 from collections import deque
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable
@@ -191,13 +191,17 @@ def build_providers(cfg: Config, *, demo: bool = False,
     if demo:
         from agent.providers.demo import build_demo_providers
         return build_demo_providers(cfg, store=store, scenario=scenario)
+    from agent.ingest import make_watcher
+    # One filesystem observation shared by both providers; None (watcher-less
+    # platform) falls back to per-tick stat sweeps at the same API.
+    watcher = make_watcher()
     out: list[Provider] = []
     if cfg.provider_enabled("claude"):
         from agent.providers.claude import ClaudeProvider
-        out.append(ClaudeProvider(cfg))
+        out.append(ClaudeProvider(cfg, watcher=watcher))
     if cfg.provider_enabled("codex"):
         from agent.providers.codex import CodexProvider
-        out.append(CodexProvider(cfg))
+        out.append(CodexProvider(cfg, watcher=watcher))
     return out
 
 
@@ -276,12 +280,18 @@ class AgentCore:
         self.lock = threading.RLock()
         self._published: set[str] = set()
         self._fp = ""
-        # idle-CPU gating: row-derived work runs only when the store's write
-        # counter moved; the time-dependent fingerprint parts never skip.
+        # Idle-CPU gating (finding 4): row-derived work runs only when the
+        # store's CONTENT revision moves -- polling metadata (attempt stamps,
+        # reader offsets, the revision counter itself) never invalidates
+        # cached transition/fingerprint/token-aggregation work -- and the
+        # time-dependent parts only change at tracked lease/hold/stale
+        # crossings, so an unchanged detect is O(1).
         self._fp_static: str | None = None
-        self._fp_writes = -1
+        self._fp_rev = -1
         self._fp_rows: list[tuple[str, dict[str, Any]]] = []
-        self._harvest_writes = -1
+        self._fp_cache: str | None = None
+        self._fp_next: datetime | None = None
+        self._harvest_rev = -1
         with self.lock:
             if self.store.get_meta("revision") is None:
                 self.store.set_meta("revision", 1)
@@ -290,7 +300,7 @@ class AgentCore:
                 # so a daemon restart never re-broadcasts history.
                 self._harvest_locked()
                 self._published = {n["id"] for n in self.store.notifications(limit=200)}
-            self._fp = self._fingerprint_locked()
+            self._fp = self._fingerprint_locked(self.started)
 
     # -- revision ---------------------------------------------------------
     def revision(self) -> int:
@@ -309,13 +319,12 @@ class AgentCore:
         Demo transitions ride the same pipeline under the real provider ids;
         history (including seeded demo transitions) is absorbed silently by
         __init__, so only live transitions are ever returned here. With no
-        write since the last harvest nothing can be new (transitions and
-        notifications are write-derived), so the queries are skipped.
+        content write since the last harvest nothing can be new (transitions
+        and notifications are content-derived), so the queries are skipped.
         """
-        writes = self.store.changes
-        if writes == self._harvest_writes:
+        rev = self.store.content_rev
+        if rev == self._harvest_rev:
             return []
-        self._harvest_writes = writes
         for t in self.store.list_transitions(limit=200):
             if t.get("to_state") not in ("waiting", "done"):
                 continue
@@ -338,6 +347,7 @@ class AgentCore:
         rows = self.store.notifications(limit=200)
         new = [notif_wire(n) for n in rows if n["id"] not in self._published]
         self._published.update(n["id"] for n in rows)
+        self._harvest_rev = self.store.content_rev  # after the inserts above
         return new
 
     # -- fingerprint ------------------------------------------------------
@@ -382,6 +392,44 @@ class AgentCore:
                     break
         return parts
 
+    def _next_crossing_locked(self, now: datetime) -> datetime | None:
+        """Earliest future instant a time-driven fingerprint part can flip.
+
+        Tracked crossings: the per-session resolve boundaries (work lease /
+        done hold / sleep window) and the freshness stale flags. Crossing
+        exactly once publishes each time-driven transition exactly once.
+        """
+        timings = StateTimings.from_config(self.cfg)
+        budget = float(getattr(self.cfg, "freshness_budget_seconds", 900))
+        candidates: list[datetime] = []
+        for _pid, row in self._fp_rows:
+            view = SessionView.from_row(row)
+            resolved = resolve_session_state(view, now, timings)
+            limit = (
+                timings.done_hold_seconds if resolved == "done"
+                else timings.sleep_seconds if resolved == "waiting"
+                else timings.work_lease_seconds if resolved == "working"
+                else None
+            )
+            if limit is not None:
+                crossing = view.last_activity + timedelta(seconds=limit)
+                if crossing > now:
+                    candidates.append(crossing)
+        for p in self.providers:
+            stamps: list[Any] = [self.store.get_meta(f"{p.id}:local_log_last_success")]
+            for key in (f"{p.id}:limits", f"{p.id}:rate_windows"):
+                meta = self.store.get_meta(key)
+                if isinstance(meta, dict):
+                    stamps.append(meta.get("observedAt"))
+            for stamp in stamps:
+                ts = parse_rfc3339(stamp) if isinstance(stamp, str) else None
+                if ts is None:
+                    continue  # already stale (or unknown): no future flip
+                crossing = ts + timedelta(seconds=budget)
+                if crossing > now:
+                    candidates.append(crossing)
+        return min(candidates) if candidates else None
+
     def _fingerprint_locked(self, now: datetime | None = None) -> str:
         """Content-only change detection.
 
@@ -392,27 +440,39 @@ class AgentCore:
         countdowns: those drift every tick without being changes.
 
         Split for idle cost: the row-derived parts are cached until the
-        store's write counter moves, while the time-dependent parts (resolved
-        state under the work lease / done hold - lease expiry must flip the
-        fingerprint with no new transcript line - and freshness stale flags)
-        are recomputed every call.
+        store's CONTENT revision moves (polling metadata never invalidates
+        them), and the time-dependent parts (resolved state under the work
+        lease / done hold, freshness stale flags) only change at the tracked
+        crossings -- between crossings an unchanged poll returns the cached
+        fingerprint without walking a single row.
         """
         now = now or datetime.now(timezone.utc)
-        timings = StateTimings.from_config(self.cfg)
-        budget = float(getattr(self.cfg, "freshness_budget_seconds", 900))
-        writes = self.store.changes
-        if self._fp_static is None or writes != self._fp_writes:
-            self._fp_writes = writes
+        rev = self.store.content_rev
+        if (self._fp_cache is not None and rev == self._fp_rev
+                and (self._fp_next is None or now < self._fp_next)):
+            return self._fp_cache
+        if self._fp_static is None or rev != self._fp_rev:
+            self._fp_rev = rev
             self._fp_static = "\x1f".join(self._fingerprint_static_locked())
             self._fp_rows = [(p.id, r) for p in self.providers
                              for r in self.store.list_sessions(p.id, limit=100)]
+        timings = StateTimings.from_config(self.cfg)
+        budget = float(getattr(self.cfg, "freshness_budget_seconds", 900))
         dyn: list[str] = []
         for pid, row in self._fp_rows:
             resolved = resolve_session_state(SessionView.from_row(row), now, timings)
             dyn.append(f"{pid}|{row['opaque_id']}|{resolved}")
         for p in self.providers:
             dyn.extend(self._freshness_parts_locked(p.id, now, budget))
-        return self._fp_static + "\x1fdyn\x1f" + "\x1f".join(dyn)
+        self._fp_cache = self._fp_static + "\x1fdyn\x1f" + "\x1f".join(dyn)
+        self._fp_next = self._next_crossing_locked(now)
+        return self._fp_cache
+
+    def next_transition_at(self, now: datetime | None = None) -> datetime | None:
+        """Next lease/hold/stale crossing (or None: nothing time-driven)."""
+        with self.lock:
+            self._fingerprint_locked(now or datetime.now(timezone.utc))
+            return self._fp_next
 
     def detect_changes(self, now: datetime | None = None) -> tuple[list[dict[str, Any]], bool]:
         """Harvest + fingerprint; bump revision eagerly when anything changed."""
@@ -1108,7 +1168,14 @@ class AgentServer:
         self.token = token
         self.hub = EventHub(core, **(hub_options or {}))
         self._stop = threading.Event()
+        self._wake = threading.Event()
         self._threads: list[threading.Thread] = []
+        # Queued-work wakeup: filesystem events wake the collector so dirty
+        # paths are consumed immediately instead of waiting for a deadline.
+        for p in self.core.providers:
+            w = getattr(p, "watcher", None)
+            if w is not None:
+                w.on_event = self._wake.set
         self._collect = collect
         self._demo = demo
         self._started = False
@@ -1236,6 +1303,11 @@ class AgentServer:
 
     def stop(self) -> None:
         self._stop.set()
+        self._wake.set()
+        for p in self.core.providers:
+            w = getattr(p, "watcher", None)
+            if w is not None:
+                w.close()
         self.hub.stop()
         if self._started:
             # shutdown() blocks forever when serve_forever never ran.
@@ -1267,11 +1339,9 @@ class AgentServer:
         next_ingest = time.monotonic() + 0.2
         next_live = time.monotonic() + 0.2
         next_demo = time.monotonic() + 0.2
-        next_detect = 0.0
-        while not self._stop.wait(0.1):
+        while not self._stop.is_set():
             now = datetime.now(timezone.utc)
             mono = time.monotonic()
-            due = False
             if self._demo:
                 if mono >= next_demo:
                     next_demo = mono + demo_every
@@ -1280,7 +1350,6 @@ class AgentServer:
                             p.ingest(self.core.store, now)
                         except Exception:
                             log.exception("demo ingest failed provider=%s", p.id)
-                    due = True
             else:
                 if mono >= next_live:
                     # Fast cadence: tails of already-tracked sessions only. Full
@@ -1291,7 +1360,6 @@ class AgentServer:
                             p.live_tail(self.core.store, now)
                         except Exception:
                             log.exception("live tail failed provider=%s", p.id)
-                    due = True
                 if mono >= next_ingest:
                     next_ingest = mono + ingest_every
                     for p in self.core.providers:
@@ -1299,14 +1367,23 @@ class AgentServer:
                             p.ingest(self.core.store, now)
                         except Exception:
                             log.exception("ingest failed provider=%s", p.id)
-                    due = True
-            if not due and mono < next_detect:
-                continue
-            # Safety net: lease expiry / freshness crossings are detected here
-            # independently of writes (2 s cadence).
-            next_detect = mono + 2.0
-            new, changed = self.core.detect_changes()
+            # Detection is O(1) while nothing changed (cached fingerprint);
+            # time-driven transitions publish exactly once at their tracked
+            # lease/hold/stale crossing.
+            new, changed = self.core.detect_changes(now)
             if changed:
                 log.info("change revision=%s notifications=%d",
                          self.core.revision(), len(new))
                 self.hub.mark_dirty(new)
+            # Wake for queued work (FS events), shutdown, or the next real
+            # deadline: the configured poll cadence or a time-driven crossing.
+            deadlines = [next_ingest, next_demo if self._demo else next_live]
+            crossing = self.core.next_transition_at(now)
+            if crossing is not None:
+                deadlines.append(
+                    time.monotonic() + max(0.0, (crossing - now).total_seconds()))
+            timeout = max(0.0, min(deadlines) - time.monotonic())
+            if self._wake.wait(timeout):
+                self._wake.clear()
+                # queued work is due now: run the pipeline immediately
+                next_ingest = next_live = next_demo = time.monotonic()

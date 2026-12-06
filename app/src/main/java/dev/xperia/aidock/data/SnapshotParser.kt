@@ -11,6 +11,7 @@ import org.json.JSONObject
 object SnapshotParser {
 
     fun parseSnapshot(json: String): Snapshot {
+        DebugThreads.assertNotMain("json-parse")
         val o = JSONObject(json)
         // G27: the publish instant is the local tick anchor for `bg` times.
         val observedAtMs = parseRfc3339Ms(o.nullableString("observedAt"))

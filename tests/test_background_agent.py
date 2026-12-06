@@ -11,6 +11,7 @@ import unittest
 import os
 from datetime import datetime, timedelta
 from pathlib import Path
+from unittest import mock
 
 from agent.background import (
     MAX_WIRE_ITEMS,
@@ -23,7 +24,13 @@ from agent.background import (
     wire_bg,
 )
 from agent.state import with_background
-from tests.helpers import make_config, seed_limits_attempt, utc, write_jsonl
+from tests.helpers import (
+    append_jsonl,
+    make_config,
+    seed_limits_attempt,
+    utc,
+    write_jsonl,
+)
 
 NOW = utc(2026, 12, 4, 12, 0, 0)
 T0 = "2026-12-04T11:59:00Z"
@@ -658,6 +665,152 @@ class TestStaleTranscript(unittest.TestCase):
             # cache hit (size/mtime unchanged) but 7 h later: stale -> dropped
             self.assertEqual(
                 scanner.scan(path, NOW + timedelta(hours=7)), [])
+
+class TestIncrementalBg(unittest.TestCase):
+    """Finding 3: appends feed the per-file state without re-parsing tails."""
+
+    def test_append_catchup_never_re_bootstraps_the_tail(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "sid-inc.jsonl"
+            write_jsonl(path, shell_start())
+            scanner = BgScanner()
+            calls: list[str] = []
+            import agent.background as bg_module
+            orig = bg_module._read_tail_lines
+
+            def counting(p):
+                calls.append(str(p))
+                return orig(p)
+
+            with mock.patch("agent.background._read_tail_lines", counting):
+                first = scanner.scan(path, NOW)
+                self.assertEqual(len(first), 1)
+                self.assertEqual(len(calls), 1)  # bootstrap once
+
+                # feed-based increment: same as the ingest pipeline does
+                rec = notify("s1", "2026-12-04T11:59:30Z", "bg-1", "tu-1")
+                append_jsonl(path, [rec])
+                scanner.feed(path, rec, end=path.stat().st_size,
+                             mtime=path.stat().st_mtime)
+                items = scanner.scan(path, NOW, check_file=False)
+                self.assertEqual(items, [])
+                self.assertEqual(len(calls), 1)  # no tail re-read at all
+
+    def test_check_file_catchup_reads_only_appended_bytes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "sid-delta.jsonl"
+            write_jsonl(path, shell_start())
+            scanner = BgScanner()
+            self.assertEqual(len(scanner.scan(path, NOW)), 1)
+
+            reads: list[int] = []
+            orig_open = Path.open
+
+            def counting_open(self, *args, **kwargs):
+                f = orig_open(self, *args, **kwargs)
+                if str(self).endswith(".jsonl"):
+                    orig_read = f.read
+
+                    def read(n=-1):
+                        data = orig_read(n)
+                        reads.append(len(data))
+                        return data
+
+                    class Recorder:
+                        def __init__(self, base):
+                            self._base = base
+
+                        def seek(self, *a):
+                            return self._base.seek(*a)
+
+                        def read(self, n=-1):
+                            return read(n)
+
+                        def __enter__(self):
+                            return self
+
+                        def __exit__(self, *exc):
+                            return self._base.__exit__(*exc)
+
+                    return Recorder(f)
+                return f
+
+            rec = notify("s1", "2026-12-04T11:59:30Z", "bg-1", "tu-1")
+            before = path.stat().st_size
+            append_jsonl(path, [rec])
+            appended = path.stat().st_size - before
+            with mock.patch.object(Path, "open", counting_open):
+                items = scanner.scan(path, NOW)  # check_file=True catch-up
+            self.assertEqual(items, [])  # notify dropped the shell
+            self.assertEqual(reads, [appended])  # only the appended bytes
+            self.assertLess(reads[0], before)  # append-proportional, not tail
+
+    def test_sidechain_head_reread_only_when_sidechain_changes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sid = "sid-side-inc"
+            path = root / "proj" / f"{sid}.jsonl"
+            write_jsonl(path, [
+                assistant(sid, T0, [tu("tu-4", "Task", {"description": "deep"})],
+                          model="claude-sonnet-4"),
+                user(sid, T0, [tr("tu-4", "Async agent launched successfully")],
+                     {"isAsync": True, "status": "async_launched",
+                      "agentId": "a-side-inc", "resolvedModel": ""}),
+            ])
+            side = path.parent / sid / "subagents" / "agent-a-side-inc.jsonl"
+            write_jsonl(side, [
+                assistant("a-side-inc", T0, [{"type": "text", "text": "hi"}],
+                          model="claude-opus-4-1-20250805"),
+            ])
+            scanner = BgScanner()
+            calls: list[str] = []
+            import agent.background as bg_module
+            orig = bg_module._sidechain_model
+
+            def counting(p, agent_id):
+                calls.append(agent_id)
+                return orig(p, agent_id)
+
+            with mock.patch("agent.background._sidechain_model", counting):
+                items = scanner.scan(path, NOW)
+                self.assertEqual(items[0]["model"], "claude-opus-4-1-20250805")
+                self.assertEqual(len(calls), 1)
+
+                # unchanged sidechain: cached, no head re-read
+                scanner.scan(path, NOW + timedelta(seconds=30))
+                self.assertEqual(len(calls), 1)
+
+                # the sidechain changes (its records arrive via ingest):
+                # the cached model entry is invalidated exactly once
+                scanner.feed(side, {"type": "progress"})
+                items = scanner.scan(path, NOW)
+                self.assertEqual(items[0]["model"], "claude-opus-4-1-20250805")
+                self.assertEqual(len(calls), 2)
+
+    def test_fed_state_never_bakes_the_fallback_model(self) -> None:
+        # a later sidechain model must still override a parent fallback
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sid = "sid-fallback"
+            path = root / "proj" / f"{sid}.jsonl"
+            write_jsonl(path, [
+                assistant(sid, T0, [tu("tu-4", "Task", {"description": "d"})],
+                          model="claude-sonnet-4"),
+                user(sid, T0, [tr("tu-4", "Async agent launched successfully")],
+                     {"isAsync": True, "status": "async_launched",
+                      "agentId": "a-fb", "resolvedModel": ""}),
+            ])
+            scanner = BgScanner()
+            self.assertEqual(scanner.scan(path, NOW)[0]["model"],
+                             "claude-sonnet-4")
+            side = path.parent / sid / "subagents" / "agent-a-fb.jsonl"
+            write_jsonl(side, [assistant("a-fb", T0,
+                                        [{"type": "text", "text": "hi"}],
+                                        model="claude-opus-4-1-20250805")])
+            scanner.feed(side, {"type": "progress"})
+            self.assertEqual(scanner.scan(path, NOW)[0]["model"],
+                             "claude-opus-4-1-20250805")
+
 
 class TestShortModel(unittest.TestCase):
     def test_vendor_and_date_stripped(self) -> None:

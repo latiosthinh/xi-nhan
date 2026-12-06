@@ -21,6 +21,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 
 /**
@@ -38,6 +39,19 @@ import org.junit.Test
  * sockets (javax.net.ssl) so the tests need no jdk.httpserver module.
  */
 class LanTlsTest {
+
+    /**
+     * Robolectric's init (any earlier class in this worker) prepends
+     * android-all's Conscrypt/BC providers to the JVM-global Security list
+     * (see ApiClientPairingRaceTest); Conscrypt's handshake blocks forever on
+     * a bare TCP server instead of honouring the probe's SO_TIMEOUT. Restore
+     * the JDK TLS stack before touching sockets.
+     */
+    @Before
+    fun restoreJdkTlsProviders() {
+        java.security.Security.removeProvider("Conscrypt")
+        java.security.Security.removeProvider("BC")
+    }
 
     private fun resource(name: String): ByteArray =
         checkNotNull(javaClass.getResourceAsStream(name)) { "missing fixture $name" }

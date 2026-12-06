@@ -93,6 +93,23 @@ CREATE TABLE IF NOT EXISTS provider_meta (
 # still gains them on open. The marker value 2 is part of the test contract.
 SCHEMA_VERSION = 2
 
+
+def _is_polling_meta(key: str) -> bool:
+    """True for bookkeeping stamps written on every poll.
+
+    Polling metadata never counts as content: it must not invalidate cached
+    transition/fingerprint work (the revision counter, reader bookkeeping and
+    attempt stamps are the classic offenders). Anything that can change what
+    the wire shows is content and does count -- e.g. local_log_last_success,
+    whose age drives the freshness stale flag.
+    """
+    return (
+        key in ("revision", "schema_version", "auth:token")
+        or key.endswith(":local_log_last_attempt")
+        or key.endswith(":fields_backfill_done")
+        or key.endswith(":limits_last_attempt")
+    )
+
 # Columns added by the session-fields migrations (name, declaration).
 _SESSION_COLUMNS: tuple[tuple[str, str], ...] = (
     ("cwd", "TEXT"),
@@ -198,6 +215,11 @@ class Store:
         # files-table row cache: tail readers poll every tracked file every
         # tick and only save_file/reset_file_offset mutate the table.
         self._file_cache: dict[str, dict[str, Any] | None] = {}
+        # Content revision: bumped only by wire-visible row/meta mutations.
+        # Polling metadata (attempt stamps, reader offsets, the revision
+        # counter itself) never moves it, so cached transition/fingerprint
+        # work survives an idle poll.
+        self._content_rev = 0
 
     def _migrate(self) -> None:
         """Add missing session columns once; gated by column existence.
@@ -245,6 +267,14 @@ class Store:
     def changes(self) -> int:
         """SQLite total row changes; reads never move it (idle-CPU gating)."""
         return int(self.conn.total_changes)
+
+    @property
+    def content_rev(self) -> int:
+        """Monotonic content revision (wire-visible writes only)."""
+        return self._content_rev
+
+    def _touch_content(self) -> None:
+        self._content_rev += 1
 
     # -- files ------------------------------------------------------------
     def get_file(self, path: str) -> dict[str, Any] | None:
@@ -341,11 +371,14 @@ class Store:
                       output_tokens = MAX(output_tokens, excluded.output_tokens)""",
                 values,
             )
+            self._touch_content()
             return True
         cur = self.conn.execute(
             f"""INSERT OR IGNORE INTO observations ({', '.join(cols)}) VALUES ({placeholders})""",
             values,
         )
+        if cur.rowcount > 0:
+            self._touch_content()
         return cur.rowcount > 0
 
     def get_observation(self, dedup_key: str) -> dict[str, Any] | None:
@@ -439,6 +472,7 @@ class Store:
                     json.dumps(pending_tools if pending_tools is not None else []),
                 ),
             )
+            self._touch_content()
             return
         merged_project = project if project not in (None, "") else existing["project"]
         merged_model = model if model not in (None, "") else existing["model"]
@@ -459,6 +493,7 @@ class Store:
             (merged_project, merged_model, merged_state, merged_last,
              merged_entered, merged_pending, provider, opaque_id),
         )
+        self._touch_content()
 
     def set_session_last_activity(self, provider: str, opaque_id: str,
                                   last_activity: str) -> None:
@@ -467,6 +502,7 @@ class Store:
             "UPDATE sessions SET last_activity = ? WHERE provider = ? AND opaque_id = ?",
             (last_activity, provider, opaque_id),
         )
+        self._touch_content()
 
     def mark_session_ended(self, provider: str, opaque_id: str,
                            when: str | None = None) -> None:
@@ -479,6 +515,7 @@ class Store:
             "UPDATE sessions SET ended_at = ? WHERE provider = ? AND opaque_id = ?",
             (when or rfc3339(datetime.now(timezone.utc)), provider, opaque_id),
         )
+        self._touch_content()
 
     def merge_session_fields(self, *, provider: str, opaque_id: str, source_id: str,
                              fields: dict[str, Any]) -> None:
@@ -536,6 +573,7 @@ class Store:
                     fields.get("title_source") or None,
                 ),
             )
+            self._touch_content()
             return
         updates: dict[str, Any] = {}
         old_last = row["last_activity_at"]
@@ -587,6 +625,7 @@ class Store:
             f"UPDATE sessions SET {sets} WHERE provider = ? AND opaque_id = ?",
             (*updates.values(), provider, opaque_id),
         )
+        self._touch_content()
 
     def list_sessions(self, provider: str | None = None, *, limit: int = 50) -> list[dict[str, Any]]:
         """Visible sessions, newest activity first (hidden rows filtered out).
@@ -649,6 +688,8 @@ class Store:
                VALUES (?, ?, ?, ?, ?, ?)""",
             (dedup_key, provider, opaque_id, from_state, to_state, at_utc),
         )
+        if cur.rowcount > 0:
+            self._touch_content()
         return cur.rowcount > 0
 
     def list_transitions(self, provider: str | None = None, *, limit: int = 200) -> list[dict[str, Any]]:
@@ -671,6 +712,8 @@ class Store:
                VALUES (?, ?, ?, ?, ?, ?)""",
             (id, provider_id, session_id, project, kind, occurred_at),
         )
+        if cur.rowcount > 0:
+            self._touch_content()
         return cur.rowcount > 0
 
     def notifications(self, *, limit: int = 50) -> list[dict[str, Any]]:
@@ -691,11 +734,21 @@ class Store:
             return row["value"]
 
     def set_meta(self, key: str, value: Any) -> None:
+        """Write one meta value; unchanged values and polling stamps never
+        count as content (they must not invalidate cached change detection)."""
+        encoded = json.dumps(value, separators=(",", ":"))
+        row = self.conn.execute(
+            "SELECT value FROM provider_meta WHERE key = ?", (key,)
+        ).fetchone()
+        if row is not None and row["value"] == encoded:
+            return
         self.conn.execute(
             """INSERT INTO provider_meta (key, value) VALUES (?, ?)
                ON CONFLICT(key) DO UPDATE SET value = excluded.value""",
-            (key, json.dumps(value, separators=(",", ":"))),
+            (key, encoded),
         )
+        if not _is_polling_meta(key):
+            self._touch_content()
 
     # -- housekeeping -----------------------------------------------------
     def observation_count(self, provider: str | None = None) -> int:
