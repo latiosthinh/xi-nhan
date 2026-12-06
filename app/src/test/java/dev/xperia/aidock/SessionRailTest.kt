@@ -27,6 +27,7 @@ import dev.xperia.aidock.ui.RAIL_STAT_LABELS
 import dev.xperia.aidock.ui.RailStatus
 import dev.xperia.aidock.ui.RailTab
 import dev.xperia.aidock.ui.RailTabState
+import dev.xperia.aidock.ui.StatusSpan
 import dev.xperia.aidock.ui.bgRows
 import dev.xperia.aidock.ui.railTabs
 import dev.xperia.aidock.ui.SessionPresentation
@@ -48,6 +49,7 @@ import dev.xperia.aidock.ui.sessionChips
 import dev.xperia.aidock.ui.railStatus
 import dev.xperia.aidock.ui.railStatusText
 import dev.xperia.aidock.ui.showingText
+import dev.xperia.aidock.ui.statusSpanWriteNeeded
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -971,5 +973,21 @@ class SessionRailTest {
         assertEquals(0xFF3A2A24.toInt(), Theme.PANEL_BORDER)
         assertEquals(0xFF33261F.toInt(), Theme.PANEL_TOP_RULE) // stats top rule
         assertEquals(0xFF221C19.toInt(), Theme.PANEL_ROW_DIVIDER) // row dividers
+    }
+
+    // ------------------------------------------- F7 styled status write gate
+
+    @Test
+    fun statusLabelUpdatesOnColourChangeButNotWhenUnchanged() {
+        val s = StatusSpan("Working · 12s ago", Theme.TEXT)
+        assertFalse("identical text AND colour write nothing", statusSpanWriteNeeded(s, s))
+        assertTrue(
+            "the same text with a new colour must still update",
+            statusSpanWriteNeeded(s, s.copy(color = Theme.TEXT2)),
+        )
+        assertTrue(
+            "a new ago text updates",
+            statusSpanWriteNeeded(s, s.copy(text = "Working · 13s ago")),
+        )
     }
 }

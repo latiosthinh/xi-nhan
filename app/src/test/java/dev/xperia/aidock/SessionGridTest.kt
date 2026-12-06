@@ -9,6 +9,7 @@ import dev.xperia.aidock.ui.SessionPresentation.Slot
 import dev.xperia.aidock.ui.StateIcon
 import dev.xperia.aidock.ui.Theme
 import dev.xperia.aidock.ui.TileGeometry
+import dev.xperia.aidock.ui.dirtySlots
 import dev.xperia.aidock.ui.HEADER_GRID_GAP_DP
 import dev.xperia.aidock.ui.HEADER_ROW_HEIGHT_DP
 import dev.xperia.aidock.ui.gridTopInsetDp
@@ -777,5 +778,40 @@ class SessionGridTest {
         val session = TileGeometry.nameWidthDp(cellWidth(), showAgo = true)
         assertTrue(project > session)
         assertEquals(110f, project, 0f)
+    }
+
+    // ------------------------------------------------- F9 slot rebind diff
+
+    private fun homeTiles(sessions: List<Session>, selected: String?) =
+        SessionPresentation.gridModel(
+            sessions = sessions,
+            level = GridLevel.Projects,
+            page = 0,
+            selectedId = selected,
+            nowMs = nowMs,
+        ).tiles
+
+    @Test
+    fun unchangedVisibleSlotsProduceZeroTileRebinds() {
+        val sessions = listOf(sess("a", project = "alpha"), sess("b", project = "beta"))
+        val prev = homeTiles(sessions, selected = "alpha")
+        // A rebind of identical data (no tick label, no state change) must
+        // rebind ZERO tiles.
+        val next = homeTiles(sessions, selected = "alpha")
+        assertTrue(dirtySlots(prev, next).isEmpty())
+    }
+
+    @Test
+    fun selectionChangeDirtiesOnlyTheTwoAffectedCells() {
+        val sessions = listOf(
+            sess("a", project = "alpha"),
+            sess("b", project = "beta"),
+            sess("c", project = "gamma"),
+        )
+        val before = homeTiles(sessions, selected = "alpha")
+        val after = homeTiles(sessions, selected = "gamma")
+        assertEquals(listOf("alpha", "beta", "gamma"), before.map { it.key })
+        // The deselected cell and the newly selected one — nothing else moves.
+        assertEquals(setOf(0, 2), dirtySlots(before, after))
     }
 }

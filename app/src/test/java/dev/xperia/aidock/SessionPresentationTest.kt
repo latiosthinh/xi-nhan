@@ -867,4 +867,31 @@ class SessionPresentationTest {
         assertEquals("2/2", last.pager!!.count)
         assertEquals("Next page of sessions", last.pager!!.nextLabel)
     }
+
+    // ---------------------------------------------------- F2 ordering cache
+
+    @Test
+    fun orderingIsComputedOncePerDataChangeNotPerTick() {
+        val cache = SessionPresentation.OrderingCache()
+        val sessions = listOf(
+            sess(SessionState.WORKING, opaqueId = "w", lastActivityAt = ts(5_000)),
+            sess(SessionState.IDLE, opaqueId = "i", lastActivityAt = ts(120_000)),
+        )
+        val first = cache.update(sessions, nowMs)
+        assertEquals("one pass over the data", 1, cache.computes)
+        assertEquals(listOf("w", "i"), first.sorted.map { it.opaqueId })
+        assertEquals(listOf("p"), first.groups.map { it.name })
+        // Ticks: same data, later times, no effective-state transition — the
+        // ordering/grouping pass is NOT repeated.
+        cache.update(sessions, nowMs + 3_000)
+        cache.update(sessions, nowMs + 9_000)
+        assertEquals("ticks never recompute ordering/grouping", 1, cache.computes)
+        // A data change pays exactly one more pass.
+        cache.update(sessions + sess(SessionState.DONE, opaqueId = "d"), nowMs + 9_000)
+        assertEquals(2, cache.computes)
+        // And an effective-state transition (the WORKING lease expiring) is a
+        // relevant change — one more pass, still not one per tick.
+        cache.update(sessions, nowMs + 60_000)
+        assertEquals(3, cache.computes)
+    }
 }
