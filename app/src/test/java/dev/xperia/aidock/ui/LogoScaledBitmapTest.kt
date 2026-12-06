@@ -15,7 +15,7 @@ import org.robolectric.annotation.Config
  * and 14 dp = 42 px on the 480 dpi dock).
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [35])
 class LogoScaledBitmapTest {
 
     private val app get() = RuntimeEnvironment.getApplication()

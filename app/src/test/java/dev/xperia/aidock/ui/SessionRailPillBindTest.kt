@@ -17,7 +17,7 @@ import org.robolectric.annotation.Config
  * the inflated (VISIBLE) empty orange pill stayed on Details.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [35])
 class SessionRailPillBindTest {
 
     @Test

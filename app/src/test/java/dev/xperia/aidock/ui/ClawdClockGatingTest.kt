@@ -24,7 +24,7 @@ import org.robolectric.annotation.Config
  * banner animates, a hidden banner contributes zero clock callbacks.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [35])
 class ClawdClockGatingTest {
 
     private val created = ArrayList<ClawdView>(4)

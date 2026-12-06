@@ -74,7 +74,7 @@ class StateIconsTest {
  * view, started on first register, stopped on last unregister.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [35])
 class StateIconTickerTest {
 
     @org.junit.After

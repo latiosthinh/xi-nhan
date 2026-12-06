@@ -22,7 +22,7 @@ import java.time.Duration
  * + re-enqueue it).
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [35])
 class SnapPagerTest {
 
     private fun pager(cards: Int = 2): SnapPager =

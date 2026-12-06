@@ -30,7 +30,7 @@ import org.robolectric.annotation.Config
  * because JVM font metrics differ from device Roboto.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], qualifiers = "xxhdpi")
+@Config(sdk = [35], qualifiers = "xxhdpi")
 class SessionRailDetailCenteringTest {
 
     private val nowMs = Instant.parse("2026-12-03T10:00:00Z").toEpochMilli()

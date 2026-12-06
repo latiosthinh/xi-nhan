@@ -30,7 +30,7 @@ import java.time.Instant
  * provider, and a snapshot arriving mid-drag leaves the drag alone.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [35])
 class LimitsViewRetentionTest {
 
     private val nowMs = Instant.parse("2027-01-15T12:26:00Z").toEpochMilli()

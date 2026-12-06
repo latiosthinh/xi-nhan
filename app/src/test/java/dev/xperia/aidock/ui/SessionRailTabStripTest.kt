@@ -16,7 +16,7 @@ import org.robolectric.annotation.Config
  * stretched Details to the whole strip width and pushed the rest out).
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [35])
 class SessionRailTabStripTest {
 
     @Test

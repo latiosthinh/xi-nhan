@@ -22,7 +22,7 @@ import org.robolectric.annotation.Config
  * instead of being polled every frame.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [35])
 class StateIconClockGatingTest {
 
     private val created = ArrayList<StateIconView>(4)

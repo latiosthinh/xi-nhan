@@ -17,7 +17,7 @@ import org.robolectric.annotation.Config
  * change listener).
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [35])
 class SettingsPersistenceTest {
 
     @Test

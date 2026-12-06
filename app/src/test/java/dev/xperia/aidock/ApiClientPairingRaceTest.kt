@@ -35,7 +35,7 @@ import org.robolectric.annotation.Config
  * at the cache write would attribute the snapshot to B and fail both asserts.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [35])
 class ApiClientPairingRaceTest {
 
     private fun resource(name: String): ByteArray =

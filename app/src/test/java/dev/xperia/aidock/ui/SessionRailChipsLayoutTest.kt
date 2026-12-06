@@ -25,7 +25,7 @@ import org.robolectric.annotation.Config
  * cell bounds at the 640x360 home-canvas height.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [35])
 class SessionRailChipsLayoutTest {
 
     private val nowMs = Instant.parse("2026-12-03T10:00:00Z").toEpochMilli()
