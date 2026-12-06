@@ -595,7 +595,7 @@ class SessionPresentationTest {
         assertEquals(listOf("1", "2", "1 done", "1"), tile.chips.map { it.text })
         assertEquals(listOf("1 working", "2 background", "1 done", "1 idle"), tile.chips.map { it.desc })
         assertEquals(0xFF9CC2FF.toInt(), tile.chips[1].color)
-        assertEquals(600, tile.chips[1].weight)
+        assertEquals(400, tile.chips[1].weight)
         assertEquals(StateIcon.BACKGROUND, tile.chips[1].icon)
         // session tile: one Background glyph chip in the same colour (U2)
         val chip = SessionPresentation.stateChip(SessionState.BACKGROUND)
@@ -603,7 +603,7 @@ class SessionPresentationTest {
         assertEquals(StateIcon.BACKGROUND, chip.icon)
         assertEquals("Background", chip.desc)
         assertEquals(0xFF9CC2FF.toInt(), chip.color)
-        assertEquals(600, chip.weight)
+        assertEquals(400, chip.weight)
     }
 
     @Test
@@ -747,7 +747,7 @@ class SessionPresentationTest {
         // glyph; Done keeps the dot + word chip (U2 unchanged look).
         val waiting = SessionPresentation.stateChip(SessionState.WAITING)
         assertEquals("Needs you", waiting.text)
-        assertEquals(700, waiting.weight)
+        assertEquals(500, waiting.weight)
         assertEquals(0xFFFFFFFF.toInt(), waiting.color)
         assertEquals(StateIcon.NEEDS_YOU, waiting.icon)
         assertEquals("Needs you", waiting.desc)
@@ -788,7 +788,7 @@ class SessionPresentationTest {
             ).map { it.color },
         )
         assertEquals(
-            listOf(600, 600, 600),
+            listOf(400, 400, 400),
             listOf(
                 SessionPresentation.stateChip(SessionState.WORKING),
                 SessionPresentation.stateChip(SessionState.BACKGROUND),

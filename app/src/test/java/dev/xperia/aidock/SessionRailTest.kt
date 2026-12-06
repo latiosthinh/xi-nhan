@@ -697,7 +697,6 @@ class SessionRailTest {
         assertFalse("G9: no Clawd in the panel header", RAIL_HEADER.hasClawd)
         assertEquals(2, RAIL_HEADER.titleMaxLines)
         assertEquals(17f, RAIL_HEADER.titleSp, 0f) // G26: 17 sp (was 15)
-        assertEquals(700, RAIL_HEADER.titleWeight) // G26: bold (was 600)
         assertEquals(1.2f, RAIL_HEADER.titleLineHeight, 0f)
         assertEquals(11f, RAIL_HEADER.statusSp, 0f)
     }
@@ -727,7 +726,7 @@ class SessionRailTest {
             listOf(StateIcon.NEEDS_YOU, StateIcon.WORKING, null, StateIcon.IDLE),
             chips.map { it.icon },
         )
-        assertEquals(listOf(700, 600, 600, 600), chips.map { it.weight })
+        assertEquals(listOf(500, 400, 400, 400), chips.map { it.weight })
         assertEquals(0xFFFFFFFF.toInt(), chips[0].color)
         assertEquals(0xFF7EE2A8.toInt(), chips[1].color)
         assertEquals(0xFFC9CED4.toInt(), chips[2].color)
@@ -924,7 +923,7 @@ class SessionRailTest {
         )
         assertEquals(StateIcon.BACKGROUND, chips[2].icon)
         assertEquals(0xFF9CC2FF.toInt(), chips[2].color)
-        assertEquals(600, chips[2].weight)
+        assertEquals(400, chips[2].weight)
     }
 
     @Test
@@ -937,7 +936,7 @@ class SessionRailTest {
         assertTrue("text must be digits only, was \"${chip.text}\"", chip.text.all { it.isDigit() })
         assertEquals("3 needs you", chip.desc)
         assertEquals(StateIcon.NEEDS_YOU, chip.icon)
-        assertEquals(700, chip.weight)
+        assertEquals(500, chip.weight)
         assertEquals(0xFFFFFFFF.toInt(), chip.color)
     }
 

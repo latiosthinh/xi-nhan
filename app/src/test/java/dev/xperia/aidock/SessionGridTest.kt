@@ -454,7 +454,7 @@ class SessionGridTest {
             listOf(StateIcon.NEEDS_YOU, StateIcon.WORKING, null, StateIcon.IDLE),
             chips.map { it.icon },
         )
-        assertEquals(listOf(700, 600, 600, 600), chips.map { it.weight })
+        assertEquals(listOf(500, 400, 400, 400), chips.map { it.weight })
         assertEquals(0xFFFFFFFF.toInt(), chips[0].color) // needs you #FFFFFF
         assertEquals(0xFF7EE2A8.toInt(), chips[1].color) // working #7EE2A8
         assertEquals(0xFFC9CED4.toInt(), chips[2].color) // done #C9CED4
@@ -477,7 +477,7 @@ class SessionGridTest {
         val words = model.tiles.map { it.chips[0].text }
         assertEquals(listOf("Needs you", "", "Done", ""), words) // glyph alone for working/idle
         val weights = model.tiles.map { it.chips[0].weight }
-        assertEquals(listOf(700, 600, 600, 600), weights)
+        assertEquals(listOf(500, 400, 400, 400), weights)
     }
 
     // -------------------------------------------------------------- pins

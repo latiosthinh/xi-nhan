@@ -4,8 +4,6 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.app.Activity
 import android.graphics.Color
-import android.graphics.Typeface
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -16,10 +14,6 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import dev.xperia.aidock.data.NotificationItem
-
-private fun semibold(): Typeface =
-    if (Build.VERSION.SDK_INT >= 28) Typeface.create(Typeface.DEFAULT, 600, false)
-    else Typeface.create("sans-serif-medium", Typeface.NORMAL)
 
 class Banner(
     private val activity: Activity,
@@ -45,7 +39,8 @@ class Banner(
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
         setTextColor(Theme.TEXT)
         maxLines = 1
-        typeface = semibold()
+        typeface = Type.w500()
+        letterSpacing = Type.LS_NAME
     }
 
     private val detailText = TextView(activity).apply {
@@ -61,7 +56,7 @@ class Banner(
         setTextColor(Theme.TEXT)
         maxLines = 1
         gravity = Gravity.END
-        typeface = semibold()
+        typeface = Type.w400()
     }
 
     private val tapHint = TextView(activity).apply {

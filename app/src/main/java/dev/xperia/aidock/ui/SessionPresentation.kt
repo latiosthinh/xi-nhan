@@ -676,11 +676,11 @@ object SessionPresentation {
      * keeps its dot + word chip.
      */
     fun stateChip(state: SessionState): RailChip = when (state) {
-        SessionState.WAITING -> RailChip("Needs you", CHIP_NEEDS_YOU, 700, StateIcon.NEEDS_YOU, "Needs you")
-        SessionState.WORKING -> RailChip("", CHIP_WORKING, 600, StateIcon.WORKING, "Working")
-        SessionState.BACKGROUND -> RailChip("", CHIP_BACKGROUND, 600, StateIcon.BACKGROUND, "Background")
-        SessionState.DONE -> RailChip("Done", CHIP_DONE, 600)
-        SessionState.IDLE -> RailChip("", CHIP_IDLE, 600, StateIcon.IDLE, "Idle")
+        SessionState.WAITING -> RailChip("Needs you", CHIP_NEEDS_YOU, 500, StateIcon.NEEDS_YOU, "Needs you")
+        SessionState.WORKING -> RailChip("", CHIP_WORKING, 400, StateIcon.WORKING, "Working")
+        SessionState.BACKGROUND -> RailChip("", CHIP_BACKGROUND, 400, StateIcon.BACKGROUND, "Background")
+        SessionState.DONE -> RailChip("Done", CHIP_DONE, 400)
+        SessionState.IDLE -> RailChip("", CHIP_IDLE, 400, StateIcon.IDLE, "Idle")
     }
 
     private fun sessionTile(s: Session, selectedId: String?, nowMs: Long, zone: ZoneId): Tile {

@@ -4,8 +4,6 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
-import android.graphics.Typeface
-import android.os.Build
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
@@ -75,7 +73,8 @@ class RingGaugeView @JvmOverloads constructor(
         textAlign = Paint.Align.CENTER
         color = Theme.TEXT
         fontFeatureSettings = "tnum"
-        typeface = weight600()
+        typeface = Type.w200()
+        letterSpacing = Type.LS_FIGURE
     }
     private val oval = RectF()
 
@@ -120,11 +119,6 @@ class RingGaugeView @JvmOverloads constructor(
     }
 
     private fun dp(v: Int): Int = Theme.dp(v, this)
-
-    // ponytail: weight 600 is exact on API 28+; API 26-27 renders bold 700 — drop fallback at minSdk 28.
-    private fun weight600(): Typeface =
-        if (Build.VERSION.SDK_INT >= 28) Typeface.create(Typeface.DEFAULT, 600, false)
-        else Typeface.DEFAULT_BOLD
 
     private companion object {
         const val RING_STROKE_DP = 9

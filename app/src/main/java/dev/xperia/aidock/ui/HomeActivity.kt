@@ -3,9 +3,7 @@ package dev.xperia.aidock.ui
 import android.app.Activity
 import android.content.Context
 import android.content.res.ColorStateList
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -334,7 +332,8 @@ class HomeActivity : Activity(), ApiClient.Listener {
         hostText = TextView(this).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11f)
             setTextColor(Theme.TEXT)
-            typeface = weight500()
+            typeface = Type.w500()
+            letterSpacing = Type.LS_NAME
             maxLines = 1
             fontFeatureSettings = "tnum"
         }
@@ -381,7 +380,7 @@ class HomeActivity : Activity(), ApiClient.Listener {
         clockText = TextView(this).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f)
             setTextColor(Theme.TEXT)
-            typeface = weight600()
+            typeface = Type.w400()
             maxLines = 1
             gravity = Gravity.END
             fontFeatureSettings = "tnum"
@@ -449,7 +448,8 @@ class HomeActivity : Activity(), ApiClient.Listener {
         headerName = TextView(this).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f)
             setTextColor(Theme.TEXT)
-            typeface = weight600()
+            typeface = Type.w500()
+            letterSpacing = Type.LS_NAME
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
         }
@@ -498,7 +498,8 @@ class HomeActivity : Activity(), ApiClient.Listener {
         emptyTitle = TextView(this).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15f)
             setTextColor(Theme.TEXT)
-            typeface = weight600()
+            typeface = Type.w500()
+            letterSpacing = Type.LS_NAME
             maxLines = 1
             gravity = Gravity.CENTER
             fontFeatureSettings = "tnum"
@@ -1081,7 +1082,7 @@ class HomeActivity : Activity(), ApiClient.Listener {
         setTextColor(color)
         maxLines = 1
         includeFontPadding = false
-        typeface = weight600()
+        typeface = Type.w500()
         fontFeatureSettings = "tnum"
     }
 
@@ -1194,16 +1195,6 @@ class HomeActivity : Activity(), ApiClient.Listener {
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density + 0.5f).toInt()
-
-    // ponytail: weight 600 is exact on API 28+; API 26-27 renders bold 700 — drop fallback at minSdk 28.
-    private fun weight600(): Typeface =
-        if (Build.VERSION.SDK_INT >= 28) Typeface.create(Typeface.DEFAULT, 600, false)
-        else Typeface.DEFAULT_BOLD
-
-    // ponytail: weight 500 (medium) has no pre-28 fallback — renders regular on API 26-27.
-    private fun weight500(): Typeface =
-        if (Build.VERSION.SDK_INT >= 28) Typeface.create(Typeface.DEFAULT, 500, false)
-        else Typeface.DEFAULT
 
     private val timePrefs by lazy {
         getSharedPreferences("aidock_home_time", Context.MODE_PRIVATE)

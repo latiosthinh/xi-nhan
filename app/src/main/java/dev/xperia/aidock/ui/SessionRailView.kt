@@ -11,7 +11,6 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
-import android.os.Build
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.TextUtils
@@ -63,7 +62,6 @@ data class RailHeaderSpec(
     val titleMaxLines: Int,
     val titleLineHeight: Float,
     val statusSp: Float,
-    val titleWeight: Int,
 )
 
 val RAIL_HEADER = RailHeaderSpec(
@@ -72,7 +70,6 @@ val RAIL_HEADER = RailHeaderSpec(
     titleMaxLines = 2,
     titleLineHeight = 1.2f,
     statusSp = 11f,
-    titleWeight = 700,
 )
 
 // ------------------------------------------------------- G26 panel look (v46)
@@ -182,14 +179,14 @@ fun sessionChips(sessions: List<Session>, nowMs: Long): List<RailChip> {
     }
     val chips = ArrayList<RailChip>(5)
     if (needsYou > 0) {
-        chips.add(RailChip("$needsYou", CHIP_NEEDS_YOU, 700, StateIcon.NEEDS_YOU, "$needsYou needs you"))
+        chips.add(RailChip("$needsYou", CHIP_NEEDS_YOU, 500, StateIcon.NEEDS_YOU, "$needsYou needs you"))
     }
-    if (working > 0) chips.add(RailChip("$working", CHIP_WORKING, 600, StateIcon.WORKING, "$working working"))
+    if (working > 0) chips.add(RailChip("$working", CHIP_WORKING, 400, StateIcon.WORKING, "$working working"))
     if (background > 0) {
-        chips.add(RailChip("$background", CHIP_BACKGROUND, 600, StateIcon.BACKGROUND, "$background background"))
+        chips.add(RailChip("$background", CHIP_BACKGROUND, 400, StateIcon.BACKGROUND, "$background background"))
     }
-    if (done > 0) chips.add(RailChip("$done done", CHIP_DONE, 600))
-    if (idle > 0) chips.add(RailChip("$idle", CHIP_IDLE, 600, StateIcon.IDLE, "$idle idle"))
+    if (done > 0) chips.add(RailChip("$done done", CHIP_DONE, 400))
+    if (idle > 0) chips.add(RailChip("$idle", CHIP_IDLE, 400, StateIcon.IDLE, "$idle idle"))
     return chips
 }
 
@@ -1057,7 +1054,7 @@ class SessionRailView @JvmOverloads constructor(
                         maxLines = 1
                         ellipsize = TextUtils.TruncateAt.END
                         includeFontPadding = false
-                        typeface = if (c.weight >= 700) Typeface.DEFAULT_BOLD else weight600()
+                        typeface = if (c.weight >= 500) Type.w500() else Type.w400()
                         fontFeatureSettings = "tnum"
                     },
                     LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
@@ -1087,7 +1084,7 @@ class SessionRailView @JvmOverloads constructor(
         // G26 eyebrow (v46): 9 sp bold uppercase, 0.12 em tracking, orange.
         eyebrowText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, RAIL_EYEBROW_SP)
         eyebrowText.setTextColor(Theme.ORANGE)
-        eyebrowText.typeface = Typeface.DEFAULT_BOLD
+        eyebrowText.typeface = Type.w400()
         eyebrowText.letterSpacing = 0.12f
         eyebrowText.maxLines = 1
         eyebrowText.includeFontPadding = false
@@ -1099,8 +1096,8 @@ class SessionRailView @JvmOverloads constructor(
         titleText.ellipsize = TextUtils.TruncateAt.END
         titleText.setLineSpacing(0f, RAIL_HEADER.titleLineHeight)
         titleText.includeFontPadding = false
-        titleText.typeface =
-            if (RAIL_HEADER.titleWeight >= 700) Typeface.DEFAULT_BOLD else weight600()
+        titleText.typeface = Type.w500()
+        titleText.letterSpacing = Type.LS_NAME
 
         statusPreText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, RAIL_HEADER.statusSp)
         statusPreText.setTextColor(Theme.TEXT2)
@@ -1324,14 +1321,14 @@ class SessionRailView @JvmOverloads constructor(
                 setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11f)
                 maxLines = 1
                 includeFontPadding = false
-                typeface = weight600()
+                typeface = Type.w500()
             }
             val pill = TextView(context).apply {
                 setTextSize(TypedValue.COMPLEX_UNIT_DIP, 10f)
                 setTextColor(Theme.BG)
                 gravity = Gravity.CENTER
                 includeFontPadding = false
-                typeface = Typeface.DEFAULT_BOLD
+                typeface = Type.w500()
                 fontFeatureSettings = "tnum"
                 minWidth = dp(15)
                 setPadding(dp(4), 0, dp(4), 0)
@@ -1385,7 +1382,7 @@ class SessionRailView @JvmOverloads constructor(
         overflow.setTextColor(Theme.TEXT2)
         overflow.maxLines = 1
         overflow.includeFontPadding = false
-        overflow.typeface = weight600()
+        overflow.typeface = Type.w400()
         overflow.fontFeatureSettings = "tnum"
         overflow.setPadding(dp(2), 0, 0, 0)
         container.addView(overflow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
@@ -1476,7 +1473,7 @@ class SessionRailView @JvmOverloads constructor(
             letterSpacing = 0.06f
             maxLines = 1
             includeFontPadding = false
-            typeface = weight600()
+            typeface = Type.w400()
             fontFeatureSettings = "tnum"
         }
         statLabels.add(label)
@@ -1486,7 +1483,7 @@ class SessionRailView @JvmOverloads constructor(
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             includeFontPadding = false
-            typeface = weight600()
+            typeface = Type.w400()
             fontFeatureSettings = "tnum"
         }
         statValues.add(value)
@@ -1524,11 +1521,6 @@ class SessionRailView @JvmOverloads constructor(
     }
 
     private fun dp(v: Int): Int = Theme.dp(v, this)
-
-    // ponytail: weight 600 is exact on API 28+; API 26-27 renders bold 700 — drop fallback at minSdk 28.
-    private fun weight600(): Typeface =
-        if (Build.VERSION.SDK_INT >= 28) Typeface.create(Typeface.DEFAULT, 600, false)
-        else Typeface.DEFAULT_BOLD
 
     private companion object {
         const val RAIL_WIDTH_DP = 214
@@ -1589,7 +1581,8 @@ class EndDialogView @JvmOverloads constructor(
         // "MY-PC" must not ellipsize the title.
         titleText.maxLines = 2
         titleText.ellipsize = TextUtils.TruncateAt.END
-        titleText.typeface = weight600()
+        titleText.typeface = Type.w500()
+        titleText.letterSpacing = Type.LS_NAME
         subText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f)
         subText.setTextColor(Theme.TEXT2)
         subText.maxLines = 1
@@ -1633,7 +1626,7 @@ class EndDialogView @JvmOverloads constructor(
             setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f)
             setTextColor(Theme.TEXT)
             gravity = Gravity.CENTER
-            typeface = weight600()
+            typeface = Type.w500()
             background = GradientDrawable().apply {
                 cornerRadius = dp(6).toFloat()
                 setColor(Theme.BTN_SURFACE)
@@ -1646,7 +1639,7 @@ class EndDialogView @JvmOverloads constructor(
             setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f)
             setTextColor(Theme.BG)
             gravity = Gravity.CENTER
-            typeface = weight600()
+            typeface = Type.w500()
             background = GradientDrawable().apply {
                 cornerRadius = dp(6).toFloat()
                 setColor(Theme.RED)
@@ -1678,11 +1671,6 @@ class EndDialogView @JvmOverloads constructor(
     }
 
     private fun dp(v: Int): Int = Theme.dp(v, this)
-
-    // ponytail: weight 600 is exact on API 28+; API 26-27 renders bold 700 — drop fallback at minSdk 28.
-    private fun weight600(): Typeface =
-        if (Build.VERSION.SDK_INT >= 28) Typeface.create(Typeface.DEFAULT, 600, false)
-        else Typeface.DEFAULT_BOLD
 
     private companion object {
         /** #050608 at 72% alpha. */

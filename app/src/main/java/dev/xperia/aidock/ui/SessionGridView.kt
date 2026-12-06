@@ -10,11 +10,9 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.RectF
-import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
-import android.os.Build
 import android.text.TextUtils
 import android.util.AttributeSet
 import android.util.TypedValue
@@ -875,7 +873,7 @@ class SessionGridView @JvmOverloads constructor(
                     TextView(context).apply {
                         setTextSize(TypedValue.COMPLEX_UNIT_DIP, TileGeometry.CHIP_TEXT_DP)
                         setTextColor(c.color)
-                        typeface = if (c.weight >= 700) weight700() else weight600()
+                        typeface = if (c.weight >= 500) Type.w500() else Type.w400()
                         maxLines = 1
                         includeFontPadding = false
                         fontFeatureSettings = "tnum"
@@ -1037,8 +1035,8 @@ class SessionGridView @JvmOverloads constructor(
         c.title.setTextColor(Theme.NAME)
         c.title.maxLines = 1
         c.title.ellipsize = TextUtils.TruncateAt.END
-        c.title.typeface = weight600()
-        c.title.letterSpacing = NAME_LETTER_SPACING_EM
+        c.title.typeface = Type.w500()
+        c.title.letterSpacing = Type.LS_NAME
 
         c.ago.setTextSize(TypedValue.COMPLEX_UNIT_DIP, TileGeometry.AGO_DP)
         c.ago.setTextColor(Theme.TEXT3)
@@ -1186,7 +1184,7 @@ class SessionGridView @JvmOverloads constructor(
             )
             label.setTextSize(TypedValue.COMPLEX_UNIT_DIP, TileGeometry.ACTION_LABEL_DP)
             label.setTextColor(Theme.TEXT_X)
-            label.typeface = weight500()
+            label.typeface = Type.w400()
             label.maxLines = 1
             label.includeFontPadding = false
             label.text = text
@@ -1279,7 +1277,7 @@ class SessionGridView @JvmOverloads constructor(
 
         c.pagerCount.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f)
         c.pagerCount.setTextColor(Theme.TEXT)
-        c.pagerCount.typeface = weight600()
+        c.pagerCount.typeface = Type.w400()
         c.pagerCount.maxLines = 1
         c.pagerCount.includeFontPadding = false
         c.pagerCount.fontFeatureSettings = "tnum"
@@ -1409,19 +1407,6 @@ class SessionGridView @JvmOverloads constructor(
         }
     }
 
-    // ponytail: weight 600 is exact on API 28+; API 26-27 renders 700 -
-    // drop the fallback at minSdk 28.
-    private fun weight600(): Typeface =
-        if (Build.VERSION.SDK_INT >= 28) Typeface.create(Typeface.DEFAULT, 600, false)
-        else Typeface.DEFAULT_BOLD
-
-    // ponytail: weight 500 (medium) has no pre-28 fallback - renders regular on API 26-27.
-    private fun weight500(): Typeface =
-        if (Build.VERSION.SDK_INT >= 28) Typeface.create(Typeface.DEFAULT, 500, false)
-        else Typeface.DEFAULT
-
-    private fun weight700(): Typeface = Typeface.DEFAULT_BOLD
-
     private companion object {
         const val MODE_TILE = 0
         const val MODE_PAGER = 1
@@ -1434,9 +1419,6 @@ class SessionGridView @JvmOverloads constructor(
 
         /** G13 selected-tile soft drop shadow (view elevation, px = dp*6). */
         const val SHADOW_ELEV_DP = 6
-
-        /** G15 name letter spacing (-0.005em). */
-        const val NAME_LETTER_SPACING_EM = -0.005f
 
         /** G19 action-row pin icon stroke (v6: #ECEEF1 width 1.4). */
         const val ACTION_PIN_STROKE_DP = 1.4f

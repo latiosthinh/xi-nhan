@@ -7,7 +7,6 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.os.Build
 import android.util.AttributeSet
 import android.util.TypedValue
 import android.view.Gravity
@@ -440,7 +439,7 @@ class LimitsBarView @JvmOverloads constructor(
         detailsLabel.setTextColor(Theme.TEXT2)
         detailsLabel.maxLines = 1
         detailsLabel.gravity = Gravity.CENTER_VERTICAL
-        detailsLabel.typeface = weight600()
+        detailsLabel.typeface = Type.w500()
         detailsLabel.fontFeatureSettings = "tnum"
         addView(
             detailsLabel,
@@ -542,7 +541,7 @@ class LimitsBarView @JvmOverloads constructor(
                 gravity = Gravity.CENTER_VERTICAL
             }
             cell.addView(text(10.5f, Theme.TEXT2, item.key))
-            val valueTv = text(10.5f, barValueColor(item.red), item.value, weight600())
+            val valueTv = text(10.5f, barValueColor(item.red), item.value, Type.w400())
             cell.addView(valueTv, subParams())
             if (item.countdown != null) {
                 val cd = text(10.5f, Theme.TEXT3, item.countdown)
@@ -583,11 +582,6 @@ class LimitsBarView @JvmOverloads constructor(
     }
 
     private fun dp(v: Int): Int = Theme.dp(v, this)
-
-    // ponytail: weight 600 is exact on API 28+; API 26-27 renders bold 700 — drop fallback at minSdk 28.
-    private fun weight600(): Typeface =
-        if (Build.VERSION.SDK_INT >= 28) Typeface.create(Typeface.DEFAULT, 600, false)
-        else Typeface.DEFAULT_BOLD
 
     private companion object {
         const val BAR_HEIGHT_DP = 34
