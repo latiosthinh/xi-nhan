@@ -1150,15 +1150,11 @@ class SessionRailView @JvmOverloads constructor(
             topMargin = dp(6)
         })
 
-        // Stats: G26 top rule (#33261F) + 2x3 grid. The block takes the slack
+        // Stats: 2x3 grid. The block takes the slack
         // (weight) so the action row stays pinned and nothing clips at
         // 1920x1080 (C5.1).
         val stats = LinearLayout(context).apply {
             orientation = VERTICAL
-            addView(
-                View(context).apply { setBackgroundColor(Theme.PANEL_TOP_RULE) },
-                LayoutParams(LayoutParams.MATCH_PARENT, dp(1)),
-            )
             for (row in 0 until 3) {
                 val rowView = LinearLayout(context).apply {
                     orientation = HORIZONTAL
