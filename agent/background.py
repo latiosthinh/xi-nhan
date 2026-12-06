@@ -28,8 +28,9 @@ hides a real running item.
 from __future__ import annotations
 
 import json
+import os
 import re
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
 
@@ -136,6 +137,210 @@ def _is_running(item: Mapping[str, Any], now: datetime) -> bool:
     return not (isinstance(exp, datetime) and exp <= now)
 
 
+class BgState:
+    """Incremental, bounded background state for one transcript file.
+
+    `feed` consumes parsed records in arrival (offset) order and is
+    replay-safe: re-created items keep the earlier start and any real title,
+    so overlapping batches or duplicate records never retime or resurrect
+    work. `running` snapshots the RUNNING items at a fixed `now` (pure).
+    """
+
+    def __init__(self) -> None:
+        self.items: dict[str, dict[str, Any]] = {}  # keyed by tool_use_id
+        self.pending: dict[str, tuple[str, dict[str, Any], datetime]] = {}
+        self.seen_parent: str | None = None
+        self.last_ts: datetime | None = None
+
+    # -- helpers ----------------------------------------------------------
+    def _remember(self, tuid: str, name: str, inp: dict[str, Any],
+                  ts: datetime) -> None:
+        self.pending[tuid] = (name, inp, ts)
+        while len(self.pending) > _MAX_PENDING_USES:
+            self.pending.pop(next(iter(self.pending)))
+
+    def _drop(self, tuid: str) -> None:
+        self.items.pop(tuid, None)
+
+    def _put(self, it: dict[str, Any]) -> None:
+        """Create/replace one item: keep the earlier start and any real title.
+
+        Re-creation for the same tool_use_id must never move `started_at`
+        forward and never downgrade a real title to a generic fallback; the
+        tool_result id-upgrade (pending shell -> real bg id) still applies.
+        """
+        old = self.items.get(it["tool_use_id"])
+        if old is not None:
+            it["started_at"] = min(old["started_at"], it["started_at"])
+            if (it.get("title") in _GENERIC_TITLES
+                    and old.get("title") not in _GENERIC_TITLES):
+                it["title"] = old["title"]
+            if (old["id"] != it["tool_use_id"]
+                    and it["id"] == it["tool_use_id"]):
+                it["id"] = old["id"]  # keep upgraded bg/task id over placeholder
+        self.items[it["tool_use_id"]] = it
+        while len(self.items) > _MAX_LIVE_ITEMS:
+            self.items.pop(next(iter(self.items)))
+
+    # -- ingestion --------------------------------------------------------
+    def feed(self, lines: Iterable[Mapping[str, Any]],
+             now: datetime | None = None) -> None:
+        """Fold parsed transcript records into the state (one linear pass)."""
+        fallback_ts = now or datetime.now(timezone.utc)
+        for rec in lines:
+            if not isinstance(rec, Mapping):
+                continue
+            typ = str(rec.get("type") or "")
+            # api-request-blob records are API request echoes, not session events:
+            # they replay earlier tool_use/tool_result blocks (and task-notification
+            # text) with no timestamp and would resurrect or drop items. Skip.
+            if typ.endswith("-blob"):
+                continue
+            msg = rec.get("message")
+            msg = msg if isinstance(msg, dict) else {}
+            parsed = parse_rfc3339(rec.get("timestamp"))
+            if parsed is not None:
+                self.last_ts = parsed
+            ts = parsed or self.last_ts or fallback_ts
+            content = msg.get("content", rec.get("content"))
+            if typ == "assistant":
+                m = msg.get("model")
+                if isinstance(m, str) and m:
+                    self.seen_parent = m
+
+            # -- assistant (or any record carrying tool_use blocks) --
+            for block in _blocks(content):
+                if not (isinstance(block, dict) and block.get("type") == "tool_use"):
+                    continue
+                name = str(block.get("name") or "")
+                tuid = str(block.get("id") or "")
+                inp = block.get("input") if isinstance(block.get("input"), dict) else {}
+                if not tuid:
+                    continue
+                self._remember(tuid, name, inp, ts)
+                if name in ("TaskStop", "KillShell"):
+                    want = str(inp.get("task_id") or inp.get("taskId") or "")
+                    if want:
+                        for key, it in list(self.items.items()):
+                            if want in (it["id"], it["tool_use_id"]):
+                                self._drop(key)
+                elif name in ("Agent", "Task"):
+                    model = str(inp.get("model") or "") or None
+                    self._put(_item(
+                        "agent", item_id=tuid, tool_use_id=tuid,
+                        title=_pick_title(inp, str(inp.get("subagent_type") or "") or "Subagent"),
+                        started=ts, model=model))
+                elif name == "Monitor":
+                    timeout_ms = inp.get("timeout_ms", inp.get("timeoutMs"))
+                    expires = None
+                    if isinstance(timeout_ms, (int, float)) and not isinstance(timeout_ms, bool):
+                        expires = ts + timedelta(milliseconds=float(timeout_ms))
+                    self._put(_item(
+                        "monitor", item_id=tuid, tool_use_id=tuid,
+                        title=_pick_title(inp, "Monitor"), started=ts, expires=expires))
+                elif inp.get("run_in_background") is True:
+                    self._put(_item(
+                        "shell", item_id=tuid, tool_use_id=tuid,
+                        title=_pick_title(inp, "Shell"), started=ts))
+
+            # -- user: tool_results and task-notifications --
+            if typ == "user" or msg.get("role") == "user":
+                for block in _blocks(content):
+                    if not (isinstance(block, dict) and block.get("type") == "tool_result"):
+                        continue
+                    tuid = str(block.get("tool_use_id") or "")
+                    name, inp, start_ts = self.pending.pop(tuid, (None, {}, ts))
+                    result = _tool_use_result(rec)
+                    body = _text_of(block.get("content"))
+                    started = start_ts if name is not None else ts
+
+                    agent_id = str(result.get("agentId") or "")
+                    is_async = bool(result.get("isAsync")) or str(result.get("status") or "") == "async_launched"
+                    if name in ("Agent", "Task") or (is_async and agent_id):
+                        if is_async and agent_id:
+                            model = (str(inp.get("model") or "") or None
+                                     or str(result.get("resolvedModel") or "") or None)
+                            self._put(_item(
+                                "agent", item_id=agent_id, tool_use_id=tuid,
+                                title=_pick_title(inp, str(result.get("description") or "")
+                                                  or str(inp.get("subagent_type") or "") or "Subagent"),
+                                started=started, model=model, async_=True))
+                        else:
+                            self._drop(tuid)  # sync call finished
+                        continue
+                    bg_id = str(result.get("backgroundTaskId") or "")
+                    m = _BG_ID_RE.search(body)
+                    if not bg_id and m:
+                        bg_id = m.group(1)
+                    if name == "Monitor" or _MONITOR_START_RE.search(body):
+                        mm = _MONITOR_START_RE.search(body)
+                        item_id = (str(result.get("taskId") or "")
+                                   or (mm.group(1) if mm else "") or tuid)
+                        timeout_ms = result.get("timeoutMs")
+                        expires: datetime | None = None
+                        if isinstance(timeout_ms, (int, float)) and not isinstance(timeout_ms, bool):
+                            expires = started + timedelta(milliseconds=float(timeout_ms))
+                        elif mm and mm.group(2):
+                            expires = started + timedelta(minutes=int(mm.group(2)))
+                        elif name == "Monitor":
+                            raw = inp.get("timeout_ms", inp.get("timeoutMs"))
+                            if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+                                expires = started + timedelta(milliseconds=float(raw))
+                        if mm or result.get("taskId"):
+                            self._put(_item(
+                                "monitor", item_id=item_id, tool_use_id=tuid,
+                                title=_pick_title(inp, "Monitor"), started=started, expires=expires))
+                        else:
+                            self._drop(tuid)  # monitor never started
+                        continue
+                    if bg_id:
+                        self._put(_item(
+                            "shell", item_id=bg_id, tool_use_id=tuid,
+                            title=_pick_title(inp, "Shell"), started=started))
+                        continue
+                    if tuid in self.items and self.items[tuid]["kind"] == "shell":
+                        self._drop(tuid)  # background launch failed (no task id)
+
+                text = _rec_text(rec)
+                if _NOTIFY_MARKER_RE.search(text):
+                    want_ids = (set(_TASK_ID_RE.findall(text))
+                                | set(_TOOL_USE_ID_RE.findall(text)))
+                    if want_ids:
+                        for key, it in list(self.items.items()):
+                            if it["id"] in want_ids or it["tool_use_id"] in want_ids:
+                                self._drop(key)
+
+    # -- snapshot ---------------------------------------------------------
+    def running(self, now: datetime, *, process_gone: bool = False,
+                process_alive: Callable[[], bool] | None = None,
+                transcript_stale: bool = False,
+                parent_model: str | None = None,
+                agent_models: Mapping[str, str] | None = None) -> list[dict[str, Any]]:
+        """Running items at `now`; model chain resolved on shallow copies.
+
+        The fallback model is never baked into the state, so a later
+        incremental recompute cannot mistake it for an explicit model (the
+        sidechain override would otherwise stick as "explicit").
+        """
+        if process_gone or (process_alive is not None and not process_alive()):
+            return []
+        out: list[dict[str, Any]] = []
+        for it in self.items.values():
+            if not _is_running(it, now):
+                continue
+            if transcript_stale and it.get("kind") != "monitor":
+                continue
+            row = dict(it)
+            if row.get("kind") == "agent":
+                if row.get("model"):
+                    row["model_explicit"] = True
+                else:
+                    row["model"] = ((agent_models or {}).get(str(row.get("id") or ""))
+                                    or parent_model or self.seen_parent)
+            out.append(row)
+        return out
+
+
 def scan_background(lines: Iterable[Mapping[str, Any]], now: datetime,
                     *, process_gone: bool = False,
                     process_alive: Callable[[], bool] | None = None,
@@ -158,177 +363,12 @@ def scan_background(lines: Iterable[Mapping[str, Any]], now: datetime,
     `agent_models[agentId]` -> `parent_model` -> the lines' own last
     assistant `message.model`.
     """
-    if process_gone or (process_alive is not None and not process_alive()):
-        return []
-    items: dict[str, dict[str, Any]] = {}  # keyed by tool_use_id
-    pending: dict[str, tuple[str, dict[str, Any], datetime]] = {}
-    seen_parent: str | None = None
-    last_ts: datetime | None = None
-
-    def _remember(tuid: str, name: str, inp: dict[str, Any], ts: datetime) -> None:
-        pending[tuid] = (name, inp, ts)
-        while len(pending) > _MAX_PENDING_USES:
-            pending.pop(next(iter(pending)))
-
-    def _drop(tuid: str) -> None:
-        items.pop(tuid, None)
-
-    def _put(it: dict[str, Any]) -> None:
-        """Create/replace one item: keep the earlier start and any real title.
-
-        Re-creation for the same tool_use_id must never move `started_at`
-        forward and never downgrade a real title to a generic fallback; the
-        tool_result id-upgrade (pending shell -> real bg id) still applies.
-        """
-        old = items.get(it["tool_use_id"])
-        if old is not None:
-            it["started_at"] = min(old["started_at"], it["started_at"])
-            if (it.get("title") in _GENERIC_TITLES
-                    and old.get("title") not in _GENERIC_TITLES):
-                it["title"] = old["title"]
-            if (old["id"] != it["tool_use_id"]
-                    and it["id"] == it["tool_use_id"]):
-                it["id"] = old["id"]  # keep upgraded bg/task id over placeholder
-        items[it["tool_use_id"]] = it
-        while len(items) > _MAX_LIVE_ITEMS:
-            items.pop(next(iter(items)))
-
-    for rec in lines:
-        if not isinstance(rec, Mapping):
-            continue
-        typ = str(rec.get("type") or "")
-        # api-request-blob records are API request echoes, not session events:
-        # they replay earlier tool_use/tool_result blocks (and task-notification
-        # text) with no timestamp and would resurrect or drop items. Skip.
-        if typ.endswith("-blob"):
-            continue
-        msg = rec.get("message")
-        msg = msg if isinstance(msg, dict) else {}
-        parsed = parse_rfc3339(rec.get("timestamp"))
-        if parsed is not None:
-            last_ts = parsed
-        ts = parsed or last_ts or now
-        content = msg.get("content", rec.get("content"))
-        if typ == "assistant":
-            m = msg.get("model")
-            if isinstance(m, str) and m:
-                seen_parent = m
-
-        # -- assistant (or any record carrying tool_use blocks) --
-        for block in _blocks(content):
-            if not (isinstance(block, dict) and block.get("type") == "tool_use"):
-                continue
-            name = str(block.get("name") or "")
-            tuid = str(block.get("id") or "")
-            inp = block.get("input") if isinstance(block.get("input"), dict) else {}
-            if not tuid:
-                continue
-            _remember(tuid, name, inp, ts)
-            if name in ("TaskStop", "KillShell"):
-                want = str(inp.get("task_id") or inp.get("taskId") or "")
-                if want:
-                    for key, it in list(items.items()):
-                        if want in (it["id"], it["tool_use_id"]):
-                            _drop(key)
-            elif name in ("Agent", "Task"):
-                model = str(inp.get("model") or "") or None
-                _put(_item(
-                    "agent", item_id=tuid, tool_use_id=tuid,
-                            title=_pick_title(inp, str(inp.get("subagent_type") or "") or "Subagent"),
-                            started=ts, model=model))
-            elif name == "Monitor":
-                timeout_ms = inp.get("timeout_ms", inp.get("timeoutMs"))
-                expires = None
-                if isinstance(timeout_ms, (int, float)) and not isinstance(timeout_ms, bool):
-                    expires = ts + timedelta(milliseconds=float(timeout_ms))
-                _put(_item(
-                    "monitor", item_id=tuid, tool_use_id=tuid,
-                    title=_pick_title(inp, "Monitor"), started=ts, expires=expires))
-            elif inp.get("run_in_background") is True:
-                _put(_item(
-                    "shell", item_id=tuid, tool_use_id=tuid,
-                    title=_pick_title(inp, "Shell"), started=ts))
-
-        # -- user: tool_results and task-notifications --
-        if typ == "user" or msg.get("role") == "user":
-            for block in _blocks(content):
-                if not (isinstance(block, dict) and block.get("type") == "tool_result"):
-                    continue
-                tuid = str(block.get("tool_use_id") or "")
-                name, inp, start_ts = pending.pop(tuid, (None, {}, ts))
-                result = _tool_use_result(rec)
-                body = _text_of(block.get("content"))
-                started = start_ts if name is not None else ts
-
-                agent_id = str(result.get("agentId") or "")
-                is_async = bool(result.get("isAsync")) or str(result.get("status") or "") == "async_launched"
-                if name in ("Agent", "Task") or (is_async and agent_id):
-                    if is_async and agent_id:
-                        model = (str(inp.get("model") or "") or None
-                                 or str(result.get("resolvedModel") or "") or None
-                                 or (agent_models or {}).get(agent_id))
-                        _put(_item(
-                            "agent", item_id=agent_id, tool_use_id=tuid,
-                            title=_pick_title(inp, str(result.get("description") or "")
-                                              or str(inp.get("subagent_type") or "") or "Subagent"),
-                            started=started, model=model, async_=True))
-                    else:
-                        _drop(tuid)  # sync call finished
-                    continue
-                bg_id = str(result.get("backgroundTaskId") or "")
-                m = _BG_ID_RE.search(body)
-                if not bg_id and m:
-                    bg_id = m.group(1)
-                if name == "Monitor" or _MONITOR_START_RE.search(body):
-                    mm = _MONITOR_START_RE.search(body)
-                    item_id = (str(result.get("taskId") or "")
-                               or (mm.group(1) if mm else "") or tuid)
-                    timeout_ms = result.get("timeoutMs")
-                    expires: datetime | None = None
-                    if isinstance(timeout_ms, (int, float)) and not isinstance(timeout_ms, bool):
-                        expires = started + timedelta(milliseconds=float(timeout_ms))
-                    elif mm and mm.group(2):
-                        expires = started + timedelta(minutes=int(mm.group(2)))
-                    elif name == "Monitor":
-                        raw = inp.get("timeout_ms", inp.get("timeoutMs"))
-                        if isinstance(raw, (int, float)) and not isinstance(raw, bool):
-                            expires = started + timedelta(milliseconds=float(raw))
-                    if mm or result.get("taskId"):
-                        _put(_item(
-                            "monitor", item_id=item_id, tool_use_id=tuid,
-                            title=_pick_title(inp, "Monitor"), started=started, expires=expires))
-                    else:
-                        _drop(tuid)  # monitor never started
-                    continue
-                if bg_id:
-                    _put(_item(
-                        "shell", item_id=bg_id, tool_use_id=tuid,
-                        title=_pick_title(inp, "Shell"), started=started))
-                    continue
-                if tuid in items and items[tuid]["kind"] == "shell":
-                    _drop(tuid)  # background launch failed (no task id in the result)
-
-            text = _rec_text(rec)
-            if _NOTIFY_MARKER_RE.search(text):
-                want_ids = (set(_TASK_ID_RE.findall(text))
-                            | set(_TOOL_USE_ID_RE.findall(text)))
-                if want_ids:
-                    for key, it in list(items.items()):
-                        if it["id"] in want_ids or it["tool_use_id"] in want_ids:
-                            _drop(key)
-
-    out = [it for it in items.values() if _is_running(it, now)]
-    if transcript_stale:
-        out = [it for it in out if it.get("kind") == "monitor"]
-    for it in out:
-        if it.get("kind") != "agent":
-            continue
-        if it.get("model"):
-            it["model_explicit"] = True
-        else:
-            it["model"] = ((agent_models or {}).get(str(it.get("id") or ""))
-                           or parent_model or seen_parent)
-    return out
+    state = BgState()
+    state.feed(lines, now)
+    return state.running(now, process_gone=process_gone,
+                         process_alive=process_alive,
+                         transcript_stale=transcript_stale,
+                         parent_model=parent_model, agent_models=agent_models)
 
 
 def parent_model_from_lines(lines: Iterable[Mapping[str, Any]]) -> str | None:
@@ -476,42 +516,167 @@ def scan_transcript_file(path: Path | str, now: datetime,
     return items
 
 
-class BgScanner:
-    """Per-file scan cache: re-scan a transcript only when (size, mtime) changed.
+class _FileBg:
+    """Per-file background state: fed records, examined version, cached items."""
 
-    Caches the RUNNING items of one file; expiry is re-evaluated at publish
-    time by `wire_bg`, so a cached entry never resurrects finished work and
-    never keeps an expired monitor past its stop. V11 gates are evaluated on
-    EVERY call (the process can die and the transcript can age while the
-    file bytes stay unchanged): `process_alive` and the 6 h staleness filter
-    both apply to cached entries too.
+    def __init__(self) -> None:
+        self.state = BgState()
+        self.fed = 0  # byte offset of the first byte NOT yet folded into state
+        self.version: tuple[int, int, int] | None = None  # (size, mtime_ns, ino)
+        self.mtime: float = 0.0  # last known write time (staleness gate)
+        self.items: list[dict[str, Any]] | None = None
+
+
+class BgScanner:
+    """Per-file incremental background state (finding 3).
+
+    New complete records are fed from the ingest pipeline (`feed`); a scan
+    then costs zero reads and zero stats (check_file=False). Bootstrap uses
+    the existing bounded tail rule; a changed file is caught up by reading
+    only the appended bytes (append-proportional), and sidechain model heads
+    are read once and re-read only when the sidechain itself changes.
+    Expiry is re-evaluated at publish time by `wire_bg`, so a cached entry
+    never resurrects finished work and never keeps an expired monitor past
+    its stop. V11 gates are evaluated on EVERY call (the process can die and
+    the transcript can age while the file bytes stay unchanged).
     """
 
     def __init__(self) -> None:
-        self._cache: dict[str, tuple[tuple[int, float], list[dict[str, Any]]]] = {}
+        self._files: dict[str, _FileBg] = {}
+        self._side_models: dict[str, str | None] = {}
 
+    # -- ingest pipeline --------------------------------------------------
+    def feed(self, path: Path | str, record: Mapping[str, Any], *,
+             end: int | None = None, mtime: float | None = None) -> None:
+        """Fold one new complete record into the file's background state.
+
+        A record arriving for a sidechain path invalidates that sidechain's
+        cached model entry (the head must be re-read once).
+        """
+        key = str(path)
+        entry = self._files.get(key)
+        if entry is None:
+            entry = _FileBg()
+            self._files[key] = entry
+            while len(self._files) > _SIDECACHE_MAX:
+                self._files.pop(next(iter(self._files)))
+        self._side_models.pop(key, None)  # sidechain changed -> model re-read
+        if end is not None and end > entry.fed:
+            entry.fed = end
+        if mtime is not None:
+            entry.mtime = max(entry.mtime, mtime)
+        entry.state.feed([record])
+        entry.items = None
+
+    # -- bootstrap / catch-up --------------------------------------------
+    def _bootstrap(self, p: Path, st: os.stat_result, entry: _FileBg) -> None:
+        """Fold the bounded tail window (the existing tail rule) into state."""
+        lines = _read_tail_lines(p)
+        entry.state = BgState()
+        entry.state.feed(lines)
+        entry.fed = int(st.st_size)
+        entry.version = (int(st.st_size), int(st.st_mtime_ns),
+                         int(getattr(st, "st_ino", 0) or 0))
+        entry.mtime = float(st.st_mtime)
+        entry.items = None
+
+    def _catch_up(self, p: Path, st: os.stat_result, entry: _FileBg) -> None:
+        cur = (int(st.st_size), int(st.st_mtime_ns),
+               int(getattr(st, "st_ino", 0) or 0))
+        if entry.version == cur:
+            return
+        if (entry.version is None or cur[2] != entry.version[2]
+                or st.st_size < entry.fed
+                or st.st_size - entry.fed > _TAIL_BYTES):
+            # new file, rotation, truncation or a delta beyond the tail bound:
+            # re-bootstrap under the tail rule
+            self._bootstrap(p, st, entry)
+            return
+        delta = int(st.st_size) - entry.fed
+        if delta:
+            with p.open("rb") as f:
+                f.seek(entry.fed)
+                data = f.read(delta)
+            last_nl = data.rfind(b"\n")
+            if last_nl >= 0:
+                records: list[dict[str, Any]] = []
+                for raw in data[: last_nl + 1].split(b"\n")[:-1]:
+                    try:
+                        rec = json.loads(raw)
+                    except ValueError:
+                        continue
+                    if isinstance(rec, dict):
+                        records.append(rec)
+                entry.state.feed(records)
+                entry.fed += last_nl + 1
+        entry.version = cur
+        entry.mtime = float(st.st_mtime)
+        entry.items = None
+
+    # -- sidechain models -------------------------------------------------
+    @staticmethod
+    def _side_path(session_path: Path, agent_id: str) -> str:
+        return str(session_path.parent / session_path.stem / "subagents"
+                   / f"agent-{agent_id}.jsonl")
+
+    def _resolve_models(self, p: Path, items: list[dict[str, Any]]) -> None:
+        """Sidechain model (cached until the sidechain changes) -> parent."""
+        for it in items:
+            if it.get("kind") != "agent" or it.get("model_explicit"):
+                continue
+            agent_id = str(it.get("id") or "")
+            if not agent_id:
+                continue
+            side = self._side_path(p, agent_id)
+            if side not in self._side_models:
+                self._side_models[side] = _sidechain_model(p, agent_id)
+                while len(self._side_models) > _SIDECACHE_MAX:
+                    self._side_models.pop(next(iter(self._side_models)))
+            it["model"] = self._side_models[side] or it.get("model")
+
+    # -- scan --------------------------------------------------------------
     def scan(self, path: Path | str, now: datetime,
              *, process_gone: bool = False,
-             process_alive: Callable[[], bool] | None = None
-             ) -> list[dict[str, Any]]:
+             process_alive: Callable[[], bool] | None = None,
+             transcript_stale: bool | None = None,
+             check_file: bool = True) -> list[dict[str, Any]]:
+        """Running items for one transcript file.
+
+        check_file=True (standalone use) stats the file and catches up on
+        change; check_file=False trusts the fed state (ingest owns reading),
+        so snapshot assembly performs no filesystem work on the hot path.
+        """
         if process_gone or (process_alive is not None and not process_alive()):
             return []
         p = Path(path)
-        try:
-            st = p.stat()
-        except OSError:
-            return []
-        key = (st.st_size, st.st_mtime)
-        cached = self._cache.get(str(p))
-        if cached is not None and cached[0] == key:
-            items = cached[1]
-        else:
-            # cache the raw items; the time-dependent staleness filter below
-            # must run per call, so it never enters the cache
-            items = scan_transcript_file(p, now, transcript_stale=False)
-            self._cache[str(p)] = (key, items)
-            while len(self._cache) > _SIDECACHE_MAX:
-                self._cache.pop(next(iter(self._cache)))
-        if _stale_transcript(st.st_mtime, now):
+        key = str(p)
+        entry = self._files.get(key)
+        st: os.stat_result | None = None
+        if entry is None or entry.version is None or check_file:
+            # version None = fed but never bootstrapped: the tail rule covers
+            # pre-restart history the reader offsets will never replay.
+            try:
+                st = p.stat()
+            except OSError:
+                return []
+            if entry is None:
+                entry = _FileBg()
+                self._files[key] = entry
+                while len(self._files) > _SIDECACHE_MAX:
+                    self._files.pop(next(iter(self._files)))
+            if entry.version is None:
+                self._bootstrap(p, st, entry)
+            else:
+                self._catch_up(p, st, entry)
+        if transcript_stale is None:
+            transcript_stale = _stale_transcript(
+                st.st_mtime if st is not None else entry.mtime, now)
+        if entry.items is None:
+            entry.items = entry.state.running(now, transcript_stale=False)
+        items = entry.items
+        if transcript_stale:
             items = [it for it in items if it.get("kind") == "monitor"]
+        if any(it.get("kind") == "agent" and not it.get("model_explicit")
+               for it in items):
+            self._resolve_models(p, items)
         return items

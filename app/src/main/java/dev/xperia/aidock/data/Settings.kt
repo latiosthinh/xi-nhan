@@ -39,43 +39,74 @@ class Settings(context: Context) {
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences("aidock_settings", Context.MODE_PRIVATE)
 
+    /**
+     * F12: touch every key on a WORKER thread so the prefs file load (disk
+     * read + XML parse) happens there — the first main-thread get would block
+     * on it. Later gets are memory-only.
+     */
+    fun warm() {
+        @Suppress("UNUSED_EXPRESSION")
+        prefs.all
+    }
+
+    // F12: persistence is skipped when the effective value is unchanged —
+    // a no-op set never schedules a disk write.
+
     var serverAddress: String
         get() = prefs.getString(KEY_ADDRESS, "") ?: ""
-        set(value) = prefs.edit().putString(KEY_ADDRESS, value.trim()).apply()
+        set(value) {
+            val v = value.trim()
+            if (v != serverAddress) prefs.edit().putString(KEY_ADDRESS, v).apply()
+        }
 
     var serverPort: Int
         get() = prefs.getInt(KEY_PORT, 8765)
-        set(value) = prefs.edit().putInt(KEY_PORT, value).apply()
+        set(value) {
+            if (value != serverPort) prefs.edit().putInt(KEY_PORT, value).apply()
+        }
 
     var token: String
         get() = prefs.getString(KEY_TOKEN, "") ?: ""
-        set(value) = prefs.edit().putString(KEY_TOKEN, value).apply()
+        set(value) {
+            if (value != token) prefs.edit().putString(KEY_TOKEN, value).apply()
+        }
 
     var soundOn: Boolean
         get() = prefs.getBoolean(KEY_SOUND, true)
-        set(value) = prefs.edit().putBoolean(KEY_SOUND, value).apply()
+        set(value) {
+            if (value != soundOn) prefs.edit().putBoolean(KEY_SOUND, value).apply()
+        }
 
     // ponytail: stub keeps Theme.applyOrientation compiling (Theme.kt locked this slice) — delete both when Theme.kt is editable.
     val orientationLock: Boolean get() = true
 
     var nightDimEnabled: Boolean
         get() = prefs.getBoolean(KEY_NIGHT_ENABLED, false)
-        set(value) = prefs.edit().putBoolean(KEY_NIGHT_ENABLED, value).apply()
+        set(value) {
+            if (value != nightDimEnabled) prefs.edit().putBoolean(KEY_NIGHT_ENABLED, value).apply()
+        }
 
     /** "HH:mm" local time, default 23:00. */
     var nightDimStart: String
         get() = prefs.getString(KEY_NIGHT_START, "23:00") ?: "23:00"
-        set(value) = prefs.edit().putString(KEY_NIGHT_START, value).apply()
+        set(value) {
+            if (value != nightDimStart) prefs.edit().putString(KEY_NIGHT_START, value).apply()
+        }
 
     /** "HH:mm" local time, default 07:00. */
     var nightDimEnd: String
         get() = prefs.getString(KEY_NIGHT_END, "07:00") ?: "07:00"
-        set(value) = prefs.edit().putString(KEY_NIGHT_END, value).apply()
+        set(value) {
+            if (value != nightDimEnd) prefs.edit().putString(KEY_NIGHT_END, value).apply()
+        }
 
     /** 0.05..1.0 window screen brightness during night dim. */
     var nightDimLevel: Float
         get() = prefs.getFloat(KEY_NIGHT_LEVEL, 0.3f)
-        set(value) = prefs.edit().putFloat(KEY_NIGHT_LEVEL, value.coerceIn(0.05f, 1f)).apply()
+        set(value) {
+            val v = value.coerceIn(0.05f, 1f)
+            if (v != nightDimLevel) prefs.edit().putFloat(KEY_NIGHT_LEVEL, v).apply()
+        }
 
     /** G12/G13 pinned project names, kept across restarts and data refreshes. */
     val pins: ProjectPins by lazy {

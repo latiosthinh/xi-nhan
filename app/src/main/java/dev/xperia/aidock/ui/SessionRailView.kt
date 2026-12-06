@@ -2,6 +2,7 @@ package dev.xperia.aidock.ui
 
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.ColorFilter
 import android.graphics.Paint
 import android.graphics.Path
@@ -11,7 +12,6 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
-import android.os.Build
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.TextUtils
@@ -63,7 +63,6 @@ data class RailHeaderSpec(
     val titleMaxLines: Int,
     val titleLineHeight: Float,
     val statusSp: Float,
-    val titleWeight: Int,
 )
 
 val RAIL_HEADER = RailHeaderSpec(
@@ -72,7 +71,6 @@ val RAIL_HEADER = RailHeaderSpec(
     titleMaxLines = 2,
     titleLineHeight = 1.2f,
     statusSp = 11f,
-    titleWeight = 700,
 )
 
 // ------------------------------------------------------- G26 panel look (v46)
@@ -84,6 +82,12 @@ const val PANEL_GRADIENT_MID_STOP = 0.34f
 const val RAIL_PANEL_RADIUS_DP = 8
 const val RAIL_ACCENT_HEIGHT_DP = 2
 const val RAIL_PANEL_TOP_PADDING_DP = 12
+
+/** G27: the stats grid starts this far under the tab strip; row 0's centering band starts up there (above the cell box) and ends at the first rule. */
+const val RAIL_STATS_TOP_MARGIN_DP = 6
+
+/** G27: Agents/Tasks rows start this far below the tab underline — matching the Details first-row label tops (measured on the 480 dpi phone: "Sessions" 34 px, "Last active" 32 px below the underline; token 11 dp = 33 px, within 1 px of both). */
+const val RAIL_TABS_CONTENT_TOP_GAP_DP = 11
 
 /** G26 eyebrow (9 sp bold uppercase, 0.12 em tracking, orange, 3 dp to the title). */
 const val RAIL_EYEBROW_SP = 9f
@@ -182,14 +186,14 @@ fun sessionChips(sessions: List<Session>, nowMs: Long): List<RailChip> {
     }
     val chips = ArrayList<RailChip>(5)
     if (needsYou > 0) {
-        chips.add(RailChip("$needsYou", CHIP_NEEDS_YOU, 700, StateIcon.NEEDS_YOU, "$needsYou needs you"))
+        chips.add(RailChip("$needsYou", CHIP_NEEDS_YOU, 500, StateIcon.NEEDS_YOU, "$needsYou needs you"))
     }
-    if (working > 0) chips.add(RailChip("$working", CHIP_WORKING, 600, StateIcon.WORKING, "$working working"))
+    if (working > 0) chips.add(RailChip("$working", CHIP_WORKING, 400, StateIcon.WORKING, "$working working"))
     if (background > 0) {
-        chips.add(RailChip("$background", CHIP_BACKGROUND, 600, StateIcon.BACKGROUND, "$background background"))
+        chips.add(RailChip("$background", CHIP_BACKGROUND, 400, StateIcon.BACKGROUND, "$background background"))
     }
-    if (done > 0) chips.add(RailChip("$done done", CHIP_DONE, 600))
-    if (idle > 0) chips.add(RailChip("$idle", CHIP_IDLE, 600, StateIcon.IDLE, "$idle idle"))
+    if (done > 0) chips.add(RailChip("$done done", CHIP_DONE, 400))
+    if (idle > 0) chips.add(RailChip("$idle", CHIP_IDLE, 400, StateIcon.IDLE, "$idle idle"))
     return chips
 }
 
@@ -391,6 +395,15 @@ fun railStatus(m: SessionPresentation.SessionModel): RailStatus = RailStatus(
 
 fun railStatusText(r: RailStatus): String =
     if (r.pre.isEmpty()) "${r.label} · ${r.agoText}" else "${r.pre} · ${r.label} · ${r.agoText}"
+
+/**
+ * F7: the styled status span write gate — text AND colour. The span is
+ * rewritten only when one of them changes: an identical pair writes nothing,
+ * but the same text with a NEW colour must still update.
+ */
+data class StatusSpan(val text: String, val color: Int)
+
+fun statusSpanWriteNeeded(prev: StatusSpan?, next: StatusSpan): Boolean = prev != next
 
 // ------------------------------------------------------------- G8 project panel
 
@@ -698,22 +711,48 @@ class GlyphView @JvmOverloads constructor(
  * with the caller; button taps are reported through [setOnOpenClick] /
  * [setOnSessionsClick] / [setOnEndClick].
  */
-/** G27 tab strip: the tab cell plus its three styled parts. */
+/** Bind-cache sentinel: "never bound yet", distinct from a bound null. */
+private val UNBOUND = Any()
+
+/** G27 tab strip: the tab cell plus its three styled parts (F7: diffed fields). */
 private class TabViews(
     val tab: RailTab,
     val cell: LinearLayout,
     val label: TextView,
     val pill: TextView,
     val underline: View,
-)
+) {
+    // UNBOUND, not null: the first bind must always write, even a null pill.
+    var boundLabel: Any? = UNBOUND
+    var boundColor: Any? = UNBOUND
+    var boundUnderline: Any? = UNBOUND
+    var boundPill: Any? = UNBOUND
+    var boundDesc: Any? = UNBOUND
+    var boundEnabled: Any? = UNBOUND
+}
 
-/** G27 running row: the row plus the fields a rebind updates. */
+/** G27 running row: the row plus the fields a rebind updates (F7: diffed). */
 private class BgRowViews(
     val root: LinearLayout,
     val title: TextView,
     val model: TextView,
     val time: TextView,
-)
+) {
+    var bound: BgRowModel? = null
+}
+
+/**
+ * F7: one reused chip slot — icon (or dot) + text fields updated in place;
+ * a chip group is never rebuilt.
+ */
+private class RailChipSlot(
+    val root: LinearLayout,
+    val icon: StateIconView,
+    val dot: View,
+    val text: TextView,
+) {
+    var dotColor: Int? = null
+}
 
 /**
  * One-line flow for the Sessions count chips (dot + 10.5 sp text, 8 dp
@@ -724,6 +763,9 @@ private class BgRowViews(
  */
 private class ChipFlow(context: Context) : ViewGroup(context) {
     private val hGap = Theme.dp(8, this)
+
+    /** F7: reused chip slots (see [RailChipSlot]). */
+    val chipSlots = ArrayList<RailChipSlot>()
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val maxW = MeasureSpec.getSize(widthMeasureSpec)
@@ -868,6 +910,8 @@ class SessionRailView @JvmOverloads constructor(
     private val tasksOverflow = TextView(context)
     private var boundAgents = BgRowsModel(emptyList(), 0, null)
     private var boundTasks = BgRowsModel(emptyList(), 0, null)
+    /** F7: the tab whose pane visibility is already applied. */
+    private var boundOpenTab: RailTab? = null
 
     private var openClick: (() -> Unit)? = null
     private var sessionsClick: (() -> Unit)? = null
@@ -896,6 +940,7 @@ class SessionRailView @JvmOverloads constructor(
             Theme.setText(titleText, "—")
             Theme.setText(statusPreText, "")
             statusIcon.visibility = GONE
+            resetStatus()
             statusText.text = "—"
             for (i in statValues.indices) {
                 Theme.setText(statValues[i], "—")
@@ -941,6 +986,7 @@ class SessionRailView @JvmOverloads constructor(
             Theme.setText(titleText, "—")
             Theme.setText(statusPreText, "")
             statusIcon.visibility = GONE
+            resetStatus()
             statusText.text = "—"
             for (i in statValues.indices) {
                 Theme.setText(statValues[i], "—")
@@ -979,10 +1025,21 @@ class SessionRailView @JvmOverloads constructor(
 
     private fun statusPre(pre: String): String = if (pre.isEmpty()) "" else "$pre · "
 
+    /** F7: the last written status span + its parts (tick re-renders the ago). */
+    private var statusSpan: StatusSpan? = null
+    private var statusLabel: String? = null
+    private var statusColor: Int = 0
+
+    private fun resetStatus() {
+        statusSpan = null
+        statusLabel = null
+    }
+
     /**
      * U2 status row: [preText] is the ALREADY-suffixed prefix ("pre · " /
      * "N sessions · " — see [statusPre] and [projectStatusPre]), then the
-     * optional state glyph and "<State> · <ago>".
+     * optional state glyph and "<State> · <ago>". F7: the styled span is
+     * rewritten only when its text or colour actually changes.
      */
     private fun bindStatus(
         preText: String,
@@ -998,7 +1055,40 @@ class SessionRailView @JvmOverloads constructor(
             statusIcon.visibility = VISIBLE
             statusIcon.icon = icon
         }
+        applyStatusText(label, labelColor, agoText)
+    }
+
+    /** F7: the status span write gate — text AND colour, never a blind rewrite. */
+    private fun applyStatusText(label: String, labelColor: Int, agoText: String) {
+        val span = StatusSpan("$label · $agoText", labelColor)
+        if (!statusSpanWriteNeeded(statusSpan, span)) return
+        statusSpan = span
+        statusLabel = label
+        statusColor = labelColor
         statusText.text = spannedStatus(label, labelColor, agoText)
+    }
+
+    /**
+     * F2: the tick's time-label pass — the status "ago", one stat value and
+     * the OPEN tab's running-row times. Nothing structural is rebound and a
+     * hidden tab's rows are never written.
+     */
+    fun refreshTimes(
+        statusAgo: String,
+        statText: String,
+        statIndex: Int,
+        agents: BgRowsModel,
+        tasks: BgRowsModel,
+    ) {
+        statusLabel?.let { applyStatusText(it, statusColor, statusAgo) }
+        if (statIndex in statValues.indices) Theme.setText(statValues[statIndex], statText)
+        boundAgents = agents
+        boundTasks = tasks
+        when (tabState.open) {
+            RailTab.AGENTS -> bindRows(agentSlots, agentsOverflow, boundAgents)
+            RailTab.TASKS -> bindRows(taskSlots, tasksOverflow, boundTasks)
+            RailTab.DETAILS -> Unit
+        }
     }
 
     // ponytail: StyleSpan(Typeface) is API 28+; the state word renders bold 700
@@ -1013,59 +1103,97 @@ class SessionRailView @JvmOverloads constructor(
     }
 
     /**
-     * G12 Sessions row: count chips replace the value text (v6). U2: icon
-     * chips render state glyph + count (no word, so nothing ever ellipsizes
-     * away); word chips keep the dot + text look.
+     * G12 Sessions row: count chips replace the value text (v6). F7: the chip
+     * group is never rebuilt — kept slots update their individual fields and
+     * slots are only added/dropped at the tail (the signature keeps unchanged
+     * groups to zero writes). U2: icon chips render state glyph + count (no
+     * word, so nothing ever ellipsizes away); word chips keep the dot + text.
      */
     private fun setChips(index: Int, chips: List<RailChip>) {
         val flow = statChipFlows[index]
         val sig = chips.joinToString("|") { "${it.text}/${it.color}/${it.weight}/${it.icon}/${it.desc}" }
         if (flow.tag == sig) return
         flow.tag = sig
-        flow.removeAllViews()
         val show = chips.isNotEmpty()
-        statValues[index].visibility = if (show) GONE else VISIBLE
-        flow.visibility = if (show) VISIBLE else GONE
-        if (!show) return
-        for (c in chips) {
-            val cell = LinearLayout(context).apply {
-                orientation = HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
+        if (statValues[index].visibility != (if (show) GONE else VISIBLE)) {
+            statValues[index].visibility = if (show) GONE else VISIBLE
+        }
+        if (flow.visibility != (if (show) VISIBLE else GONE)) {
+            flow.visibility = if (show) VISIBLE else GONE
+        }
+        syncChipSlots(flow, chips)
+    }
+
+    /** F7: reuse the flow's chip slots; update fields instead of replacing the group. */
+    private fun syncChipSlots(flow: ChipFlow, chips: List<RailChip>) {
+        val slots = flow.chipSlots
+        while (slots.size > chips.size) {
+            flow.removeView(slots.removeAt(slots.size - 1).root)
+        }
+        while (slots.size < chips.size) {
+            val slot = railChipSlot()
+            slots.add(slot)
+            flow.addView(slot.root, ViewGroup.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+        }
+        for ((i, c) in chips.withIndex()) updateChipSlot(slots[i], c)
+    }
+
+    /** One stat chip slot: 11 dp glyph / 6 dp dot / 10.5 dp text (4 dp gap). */
+    private fun railChipSlot(): RailChipSlot {
+        val icon = StateIconView(context, StateIcon.IDLE, sizeDp = 11)
+        val dot = View(context).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.TRANSPARENT)
             }
-            if (c.icon != null) {
-                cell.addView(
-                    StateIconView(context, c.icon, c.color, desc = c.desc, sizeDp = 11),
-                    LayoutParams(dp(11), dp(11)),
-                )
-            } else {
-                cell.addView(
-                    View(context).apply {
-                        background = GradientDrawable().apply {
-                            shape = GradientDrawable.OVAL
-                            setColor(c.color)
-                        }
-                    },
-                    LayoutParams(dp(6), dp(6)),
-                )
+        }
+        val text = TextView(context).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 10.5f)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            includeFontPadding = false
+            fontFeatureSettings = "tnum"
+        }
+        val root = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(icon, LayoutParams(dp(11), dp(11)))
+            addView(dot, LayoutParams(dp(6), dp(6)))
+            addView(
+                text,
+                LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+                    marginStart = dp(4)
+                },
+            )
+        }
+        return RailChipSlot(root, icon, dot, text)
+    }
+
+    /** F7: per-field slot update — no view is recreated. */
+    private fun updateChipSlot(slot: RailChipSlot, c: RailChip) {
+        val icon = c.icon
+        if (icon != null) {
+            if (slot.icon.visibility != VISIBLE) slot.icon.visibility = VISIBLE
+            if (slot.dot.visibility != GONE) slot.dot.visibility = GONE
+            slot.icon.icon = icon
+            slot.icon.color = c.color
+            slot.icon.desc = c.desc
+        } else {
+            if (slot.icon.visibility != GONE) slot.icon.visibility = GONE
+            if (slot.dot.visibility != VISIBLE) slot.dot.visibility = VISIBLE
+            if (slot.dotColor != c.color) {
+                slot.dotColor = c.color
+                (slot.dot.background as? GradientDrawable)?.setColor(c.color)
             }
-            if (c.text.isNotEmpty()) {
-                cell.addView(
-                    TextView(context).apply {
-                        text = c.text
-                        setTextSize(TypedValue.COMPLEX_UNIT_DIP, 10.5f)
-                        setTextColor(c.color)
-                        maxLines = 1
-                        ellipsize = TextUtils.TruncateAt.END
-                        includeFontPadding = false
-                        typeface = if (c.weight >= 700) Typeface.DEFAULT_BOLD else weight600()
-                        fontFeatureSettings = "tnum"
-                    },
-                    LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
-                        marginStart = dp(4)
-                    },
-                )
-            }
-            flow.addView(cell, ViewGroup.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+        }
+        if (c.text.isNotEmpty()) {
+            if (slot.text.visibility != VISIBLE) slot.text.visibility = VISIBLE
+            Theme.setText(slot.text, c.text)
+            if (slot.text.currentTextColor != c.color) slot.text.setTextColor(c.color)
+            val tf = if (c.weight >= 500) Type.w500() else Type.w400()
+            if (slot.text.typeface != tf) slot.text.typeface = tf
+        } else if (slot.text.visibility != GONE) {
+            slot.text.visibility = GONE
         }
     }
 
@@ -1087,7 +1215,7 @@ class SessionRailView @JvmOverloads constructor(
         // G26 eyebrow (v46): 9 sp bold uppercase, 0.12 em tracking, orange.
         eyebrowText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, RAIL_EYEBROW_SP)
         eyebrowText.setTextColor(Theme.ORANGE)
-        eyebrowText.typeface = Typeface.DEFAULT_BOLD
+        eyebrowText.typeface = Type.w400()
         eyebrowText.letterSpacing = 0.12f
         eyebrowText.maxLines = 1
         eyebrowText.includeFontPadding = false
@@ -1099,8 +1227,8 @@ class SessionRailView @JvmOverloads constructor(
         titleText.ellipsize = TextUtils.TruncateAt.END
         titleText.setLineSpacing(0f, RAIL_HEADER.titleLineHeight)
         titleText.includeFontPadding = false
-        titleText.typeface =
-            if (RAIL_HEADER.titleWeight >= 700) Typeface.DEFAULT_BOLD else weight600()
+        titleText.typeface = Type.w500()
+        titleText.letterSpacing = Type.LS_NAME
 
         statusPreText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, RAIL_HEADER.statusSp)
         statusPreText.setTextColor(Theme.TEXT2)
@@ -1153,21 +1281,21 @@ class SessionRailView @JvmOverloads constructor(
             topMargin = dp(6)
         })
 
-        // Stats: G26 top rule (#33261F) + 2x3 grid. The block takes the slack
+        // Stats: 2x3 grid. The block takes the slack
         // (weight) so the action row stays pinned and nothing clips at
         // 1920x1080 (C5.1).
         val stats = LinearLayout(context).apply {
             orientation = VERTICAL
-            addView(
-                View(context).apply { setBackgroundColor(Theme.PANEL_TOP_RULE) },
-                LayoutParams(LayoutParams.MATCH_PARENT, dp(1)),
-            )
             for (row in 0 until 3) {
                 val rowView = LinearLayout(context).apply {
                     orientation = HORIZONTAL
                     for (col in 0 until 2) {
                         addView(
-                            statCell(RAIL_STAT_LABELS[row * 2 + col]),
+                            statCell(
+                                RAIL_STAT_LABELS[row * 2 + col],
+                                // Row 0's band reaches up to the tab underline (the grid's topMargin).
+                                topBandDp = if (row == 0) RAIL_STATS_TOP_MARGIN_DP else 0,
+                            ),
                             LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply {
                                 if (col > 0) marginStart = dp(10)
                             },
@@ -1181,7 +1309,7 @@ class SessionRailView @JvmOverloads constructor(
         // grid takes the slack) / Agents rows / Tasks rows, one visible at a
         // time. The action row below stays put in all three tabs (panel-v51).
         detailsWrap.addView(stats, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f).apply {
-            topMargin = dp(6)
+            topMargin = dp(RAIL_STATS_TOP_MARGIN_DP)
         })
         buildBgRows(agentsWrap, agentSlots, agentsOverflow)
         buildBgRows(tasksWrap, taskSlots, tasksOverflow)
@@ -1190,10 +1318,10 @@ class SessionRailView @JvmOverloads constructor(
         ))
         contentWrap.addView(agentsWrap, FrameLayout.LayoutParams(
             LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT,
-        ))
+        ).apply { topMargin = dp(RAIL_TABS_CONTENT_TOP_GAP_DP) })
         contentWrap.addView(tasksWrap, FrameLayout.LayoutParams(
             LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT,
-        ))
+        ).apply { topMargin = dp(RAIL_TABS_CONTENT_TOP_GAP_DP) })
         addView(contentWrap, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
 
         // ---- action row: Show on PC (flex 1) + Sessions (52) / End (52)
@@ -1254,60 +1382,94 @@ class SessionRailView @JvmOverloads constructor(
         refreshTabs()
     }
 
-    /** Strip + row content for the open tab (every bind and every tap). */
+    /**
+     * Strip + row content for the open tab (every bind and every tap). F7:
+     * tab colours/descriptions are diffed (identical tabs write nothing) and
+     * only the OPEN tab's rows are rebound — counts and selection for every
+     * tab are retained in [tabState]/[boundAgents]/[boundTasks] either way.
+     */
     private fun refreshTabs() {
         val m = railTabs(tabState.open, boundAgents.total, boundTasks.total)
         for (tv in tabViews) {
             val t = m.tab(tv.tab)
-            Theme.setText(tv.label, t.label)
-            tv.label.setTextColor(
-                when {
-                    t.selected -> Theme.TEXT
-                    t.enabled -> Theme.TEXT2
-                    else -> Theme.TAB_DISABLED
-                },
-            )
-            tv.underline.visibility = if (t.selected) VISIBLE else INVISIBLE
-            val pill = t.pillText
-            if (pill == null) {
-                tv.pill.visibility = GONE
-            } else {
-                tv.pill.visibility = VISIBLE
-                Theme.setText(tv.pill, pill)
+            if (tv.boundLabel != t.label) {
+                tv.boundLabel = t.label
+                Theme.setText(tv.label, t.label)
             }
-            tv.cell.contentDescription = t.contentDescription
-            tv.cell.isEnabled = t.enabled
+            val color = when {
+                t.selected -> Theme.TEXT
+                t.enabled -> Theme.TEXT2
+                else -> Theme.TAB_DISABLED
+            }
+            if (tv.boundColor != color) {
+                tv.boundColor = color
+                tv.label.setTextColor(color)
+            }
+            if (tv.boundUnderline != t.selected) {
+                tv.boundUnderline = t.selected
+                tv.underline.visibility = if (t.selected) VISIBLE else INVISIBLE
+            }
+            val pill = t.pillText
+            if (tv.boundPill != pill) {
+                tv.boundPill = pill
+                if (pill == null) {
+                    tv.pill.visibility = GONE
+                } else {
+                    tv.pill.visibility = VISIBLE
+                    Theme.setText(tv.pill, pill)
+                }
+            }
+            if (tv.boundDesc != t.contentDescription) {
+                tv.boundDesc = t.contentDescription
+                tv.cell.contentDescription = t.contentDescription
+            }
+            if (tv.boundEnabled != t.enabled) {
+                tv.boundEnabled = t.enabled
+                tv.cell.isEnabled = t.enabled
+            }
         }
-        detailsWrap.visibility = if (tabState.open == RailTab.DETAILS) VISIBLE else GONE
-        agentsWrap.visibility = if (tabState.open == RailTab.AGENTS) VISIBLE else GONE
-        tasksWrap.visibility = if (tabState.open == RailTab.TASKS) VISIBLE else GONE
-        bindRows(agentSlots, agentsOverflow, boundAgents)
-        bindRows(taskSlots, tasksOverflow, boundTasks)
+        val open = tabState.open
+        if (boundOpenTab != open) {
+            boundOpenTab = open
+            detailsWrap.visibility = if (open == RailTab.DETAILS) VISIBLE else GONE
+            agentsWrap.visibility = if (open == RailTab.AGENTS) VISIBLE else GONE
+            tasksWrap.visibility = if (open == RailTab.TASKS) VISIBLE else GONE
+        }
+        // F7: row contents only for the open tab (hidden rows rebind on open).
+        when (open) {
+            RailTab.AGENTS -> bindRows(agentSlots, agentsOverflow, boundAgents)
+            RailTab.TASKS -> bindRows(taskSlots, tasksOverflow, boundTasks)
+            RailTab.DETAILS -> Unit
+        }
     }
 
+    /** F7: an identical row model writes nothing (per-slot diff). */
     private fun bindRows(slots: List<BgRowViews>, overflow: TextView, m: BgRowsModel) {
         for (i in slots.indices) {
             val v = slots[i]
             val row = m.rows.getOrNull(i)
             if (row == null) {
-                v.root.visibility = GONE
+                if (v.root.visibility != GONE) v.root.visibility = GONE
+                v.bound = null
                 continue
             }
-            v.root.visibility = VISIBLE
+            if (v.root.visibility != VISIBLE) v.root.visibility = VISIBLE
+            if (v.bound == row) continue
+            v.bound = row
             Theme.setText(v.title, row.title)
             if (row.model.isNullOrBlank()) {
-                v.model.visibility = GONE
+                if (v.model.visibility != GONE) v.model.visibility = GONE
             } else {
-                v.model.visibility = VISIBLE
+                if (v.model.visibility != VISIBLE) v.model.visibility = VISIBLE
                 Theme.setText(v.model, row.model.orEmpty())
             }
             Theme.setText(v.time, row.timeText)
-            v.time.setTextColor(row.timeColor)
+            if (v.time.currentTextColor != row.timeColor) v.time.setTextColor(row.timeColor)
         }
         if (m.overflow == null) {
-            overflow.visibility = GONE
+            if (overflow.visibility != GONE) overflow.visibility = GONE
         } else {
-            overflow.visibility = VISIBLE
+            if (overflow.visibility != VISIBLE) overflow.visibility = VISIBLE
             Theme.setText(overflow, m.overflow)
         }
     }
@@ -1324,14 +1486,14 @@ class SessionRailView @JvmOverloads constructor(
                 setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11f)
                 maxLines = 1
                 includeFontPadding = false
-                typeface = weight600()
+                typeface = Type.w500()
             }
             val pill = TextView(context).apply {
                 setTextSize(TypedValue.COMPLEX_UNIT_DIP, 10f)
                 setTextColor(Theme.BG)
                 gravity = Gravity.CENTER
                 includeFontPadding = false
-                typeface = Typeface.DEFAULT_BOLD
+                typeface = Type.w500()
                 fontFeatureSettings = "tnum"
                 minWidth = dp(15)
                 setPadding(dp(4), 0, dp(4), 0)
@@ -1385,7 +1547,7 @@ class SessionRailView @JvmOverloads constructor(
         overflow.setTextColor(Theme.TEXT2)
         overflow.maxLines = 1
         overflow.includeFontPadding = false
-        overflow.typeface = weight600()
+        overflow.typeface = Type.w400()
         overflow.fontFeatureSettings = "tnum"
         overflow.setPadding(dp(2), 0, 0, 0)
         container.addView(overflow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
@@ -1467,8 +1629,13 @@ class SessionRailView @JvmOverloads constructor(
      * tails (the "ago" g) may kiss the divider in the worst case.
      * ponytail: zero padding is the ceiling; restore 5 0 4 if the header
      * ever gets shorter (drop the eyebrow or a status line).
+     *
+     * The label+value(+chips) block is centered between the rules that bound
+     * the row. [topBandDp] is extra band above the cell box (row 0 reaches
+     * up to the tab underline — the grid's topMargin): centering in that
+     * taller band equals CENTER_VERTICAL with a matching bottom padding.
      */
-    private fun statCell(labelText: String): LinearLayout {
+    private fun statCell(labelText: String, topBandDp: Int = 0): LinearLayout {
         val label = TextView(context).apply {
             text = labelText
             setTextSize(TypedValue.COMPLEX_UNIT_DIP, 9f)
@@ -1476,7 +1643,7 @@ class SessionRailView @JvmOverloads constructor(
             letterSpacing = 0.06f
             maxLines = 1
             includeFontPadding = false
-            typeface = weight600()
+            typeface = Type.w400()
             fontFeatureSettings = "tnum"
         }
         statLabels.add(label)
@@ -1486,7 +1653,7 @@ class SessionRailView @JvmOverloads constructor(
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             includeFontPadding = false
-            typeface = weight600()
+            typeface = Type.w400()
             fontFeatureSettings = "tnum"
         }
         statValues.add(value)
@@ -1494,6 +1661,8 @@ class SessionRailView @JvmOverloads constructor(
         statChipFlows.add(chips)
         val inner = LinearLayout(context).apply {
             orientation = VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            if (topBandDp > 0) setPadding(0, 0, 0, dp(topBandDp))
             addView(label, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
             addView(value, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
                 topMargin = dp(1)
@@ -1524,11 +1693,6 @@ class SessionRailView @JvmOverloads constructor(
     }
 
     private fun dp(v: Int): Int = Theme.dp(v, this)
-
-    // ponytail: weight 600 is exact on API 28+; API 26-27 renders bold 700 — drop fallback at minSdk 28.
-    private fun weight600(): Typeface =
-        if (Build.VERSION.SDK_INT >= 28) Typeface.create(Typeface.DEFAULT, 600, false)
-        else Typeface.DEFAULT_BOLD
 
     private companion object {
         const val RAIL_WIDTH_DP = 214
@@ -1589,7 +1753,8 @@ class EndDialogView @JvmOverloads constructor(
         // "MY-PC" must not ellipsize the title.
         titleText.maxLines = 2
         titleText.ellipsize = TextUtils.TruncateAt.END
-        titleText.typeface = weight600()
+        titleText.typeface = Type.w500()
+        titleText.letterSpacing = Type.LS_NAME
         subText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f)
         subText.setTextColor(Theme.TEXT2)
         subText.maxLines = 1
@@ -1633,7 +1798,7 @@ class EndDialogView @JvmOverloads constructor(
             setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f)
             setTextColor(Theme.TEXT)
             gravity = Gravity.CENTER
-            typeface = weight600()
+            typeface = Type.w500()
             background = GradientDrawable().apply {
                 cornerRadius = dp(6).toFloat()
                 setColor(Theme.BTN_SURFACE)
@@ -1646,7 +1811,7 @@ class EndDialogView @JvmOverloads constructor(
             setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f)
             setTextColor(Theme.BG)
             gravity = Gravity.CENTER
-            typeface = weight600()
+            typeface = Type.w500()
             background = GradientDrawable().apply {
                 cornerRadius = dp(6).toFloat()
                 setColor(Theme.RED)
@@ -1678,11 +1843,6 @@ class EndDialogView @JvmOverloads constructor(
     }
 
     private fun dp(v: Int): Int = Theme.dp(v, this)
-
-    // ponytail: weight 600 is exact on API 28+; API 26-27 renders bold 700 — drop fallback at minSdk 28.
-    private fun weight600(): Typeface =
-        if (Build.VERSION.SDK_INT >= 28) Typeface.create(Typeface.DEFAULT, 600, false)
-        else Typeface.DEFAULT_BOLD
 
     private companion object {
         /** #050608 at 72% alpha. */
