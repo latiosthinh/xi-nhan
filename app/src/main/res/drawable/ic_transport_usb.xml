@@ -1,39 +1,62 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- U1 transport glyph: USB flash drive (horizontal stick, connector right,
-     two contact holes), Material-Symbols-style outline, 2 dp stroke, rounded
-     caps. Tinted at runtime (#9AA3AE). -->
+<!-- U1 transport glyph: USB trident symbol rotated horizontally (arrow right).
+     Tail: filled circle at the left end of a straight stem; the stem runs
+     right to a solid triangle arrow-head; one barb angles up (~45 deg) and
+     ends in a small filled circle, its mirror angles down and ends in a
+     small filled square. 2 dp strokes, rounded caps. Tinted at runtime
+     (#9AA3AE). -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
 
-    <!-- stick body: capsule, rounded left end, flat right end -->
-    <path
-        android:fillColor="#00000000"
-        android:pathData="M18.5,8.75 L5.75,8.75 A3.75,3.75 0 0,0 5.75,16.25 L18.5,16.25 Z"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:strokeWidth="2" />
-
-    <!-- connector (metal plug), seam at body's flat right edge -->
-    <path
-        android:fillColor="#00000000"
-        android:pathData="M18.5,10.625 L22.25,10.625 L22.25,14.375 L18.5,14.375 Z"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:strokeWidth="2" />
-
-    <!-- contact holes, vertical pair inside connector -->
+    <!-- tail: filled circle at left end of the stem -->
     <path
         android:fillColor="#FFFFFFFF"
-        android:pathData="M20.075,11.775 h0.6 v0.6 h-0.6 z"
+        android:pathData="M4,10 A2,2 0 1,0 4,14 A2,2 0 1,0 4,10 Z"
         android:strokeWidth="0" />
 
+    <!-- stem: horizontal bar through the middle -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M5.5,12 L15.5,12"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2" />
+
+    <!-- arrow head: solid triangle pointing right -->
     <path
         android:fillColor="#FFFFFFFF"
-        android:pathData="M20.075,12.625 h0.6 v0.6 h-0.6 z"
+        android:pathData="M15.2,8.6 L20.5,12 L15.2,15.4 Z"
+        android:strokeWidth="0" />
+
+    <!-- up barb: angles up toward the arrow, ends in a small circle -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M9.5,12 L13.5,8.2"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2" />
+
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M14.8,5.5 A1.4,1.4 0 1,0 14.8,8.3 A1.4,1.4 0 1,0 14.8,5.5 Z"
+        android:strokeWidth="0" />
+
+    <!-- down barb: mirror of the up barb, ends in a small square -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M9.5,12 L13.5,15.8"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2" />
+
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M13.6,15.9 h2.4 v2.4 h-2.4 z"
         android:strokeWidth="0" />
 </vector>
