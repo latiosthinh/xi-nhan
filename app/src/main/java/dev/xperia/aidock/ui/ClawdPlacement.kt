@@ -55,6 +55,51 @@ object ClawdPlacement {
     /** One placed frame: atlas [src] cell, whole-pixel [dst], and the draw factor. */
     data class Placed(val src: PxRect, val dst: PxRect, val factor: Float)
 
+    private var computed = 0L
+
+    /** Test hook: [Placed] rect sets computed by [place] (no logging). */
+    internal fun placementsComputed(): Long = computed
+
+    /**
+     * Memoizing [place] for per-draw callers. Geometry is keyed by
+     * (manifest, bounds, density, placement) and each frame index of a key is
+     * computed once: repeated calls return the SAME [Placed] instance, so a
+     * steady draw loop allocates nothing. A changed key (view bounds, density,
+     * mode or manifest) recomputes.
+     */
+    class Placer {
+        private var keyM: ClawdManifest? = null
+        private var keyW = 0
+        private var keyH = 0
+        private var keyDensity = 0f
+        private var keyMode: Placement? = null
+        private var placed: Array<Placed?> = emptyArray()
+
+        fun place(
+            m: ClawdManifest,
+            viewWidthPx: Int,
+            viewHeightPx: Int,
+            density: Float,
+            mode: Placement,
+            frameIndex: Int,
+        ): Placed {
+            if (m != keyM || viewWidthPx != keyW || viewHeightPx != keyH ||
+                density != keyDensity || mode != keyMode
+            ) {
+                keyM = m
+                keyW = viewWidthPx
+                keyH = viewHeightPx
+                keyDensity = density
+                keyMode = mode
+                placed = arrayOfNulls(m.frameCount)
+            }
+            placed.getOrNull(frameIndex)?.let { return it }
+            val p = ClawdPlacement.place(m, viewWidthPx, viewHeightPx, density, mode, frameIndex)
+            if (frameIndex in placed.indices) placed[frameIndex] = p
+            return p
+        }
+    }
+
     /** Device pixels per atlas render pixel (see the class doc). */
     fun drawFactor(m: ClawdManifest, density: Float, mode: Placement): Float = when (mode) {
         Placement.TILE -> TILE_PX_PER_UNIT.toFloat() / m.scale
@@ -101,6 +146,7 @@ object ClawdPlacement {
         val top = Math.round(viewHeightPx / 2f + belowPx - m.anchor.y * factor)
         val col = frameIndex % m.columns
         val row = frameIndex / m.columns
+        computed++
         return Placed(
             src = PxRect(
                 col * m.frameWidth, row * m.frameHeight,

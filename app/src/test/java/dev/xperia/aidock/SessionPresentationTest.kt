@@ -595,7 +595,7 @@ class SessionPresentationTest {
         assertEquals(listOf("1", "2", "1 done", "1"), tile.chips.map { it.text })
         assertEquals(listOf("1 working", "2 background", "1 done", "1 idle"), tile.chips.map { it.desc })
         assertEquals(0xFF9CC2FF.toInt(), tile.chips[1].color)
-        assertEquals(600, tile.chips[1].weight)
+        assertEquals(400, tile.chips[1].weight)
         assertEquals(StateIcon.BACKGROUND, tile.chips[1].icon)
         // session tile: one Background glyph chip in the same colour (U2)
         val chip = SessionPresentation.stateChip(SessionState.BACKGROUND)
@@ -603,7 +603,7 @@ class SessionPresentationTest {
         assertEquals(StateIcon.BACKGROUND, chip.icon)
         assertEquals("Background", chip.desc)
         assertEquals(0xFF9CC2FF.toInt(), chip.color)
-        assertEquals(600, chip.weight)
+        assertEquals(400, chip.weight)
     }
 
     @Test
@@ -747,7 +747,7 @@ class SessionPresentationTest {
         // glyph; Done keeps the dot + word chip (U2 unchanged look).
         val waiting = SessionPresentation.stateChip(SessionState.WAITING)
         assertEquals("Needs you", waiting.text)
-        assertEquals(700, waiting.weight)
+        assertEquals(500, waiting.weight)
         assertEquals(0xFFFFFFFF.toInt(), waiting.color)
         assertEquals(StateIcon.NEEDS_YOU, waiting.icon)
         assertEquals("Needs you", waiting.desc)
@@ -788,7 +788,7 @@ class SessionPresentationTest {
             ).map { it.color },
         )
         assertEquals(
-            listOf(600, 600, 600),
+            listOf(400, 400, 400),
             listOf(
                 SessionPresentation.stateChip(SessionState.WORKING),
                 SessionPresentation.stateChip(SessionState.BACKGROUND),
@@ -866,5 +866,32 @@ class SessionPresentationTest {
         assertEquals(2, last.count)
         assertEquals("2/2", last.pager!!.count)
         assertEquals("Next page of sessions", last.pager!!.nextLabel)
+    }
+
+    // ---------------------------------------------------- F2 ordering cache
+
+    @Test
+    fun orderingIsComputedOncePerDataChangeNotPerTick() {
+        val cache = SessionPresentation.OrderingCache()
+        val sessions = listOf(
+            sess(SessionState.WORKING, opaqueId = "w", lastActivityAt = ts(5_000)),
+            sess(SessionState.IDLE, opaqueId = "i", lastActivityAt = ts(120_000)),
+        )
+        val first = cache.update(sessions, nowMs)
+        assertEquals("one pass over the data", 1, cache.computes)
+        assertEquals(listOf("w", "i"), first.sorted.map { it.opaqueId })
+        assertEquals(listOf("p"), first.groups.map { it.name })
+        // Ticks: same data, later times, no effective-state transition — the
+        // ordering/grouping pass is NOT repeated.
+        cache.update(sessions, nowMs + 3_000)
+        cache.update(sessions, nowMs + 9_000)
+        assertEquals("ticks never recompute ordering/grouping", 1, cache.computes)
+        // A data change pays exactly one more pass.
+        cache.update(sessions + sess(SessionState.DONE, opaqueId = "d"), nowMs + 9_000)
+        assertEquals(2, cache.computes)
+        // And an effective-state transition (the WORKING lease expiring) is a
+        // relevant change — one more pass, still not one per tick.
+        cache.update(sessions, nowMs + 60_000)
+        assertEquals(3, cache.computes)
     }
 }

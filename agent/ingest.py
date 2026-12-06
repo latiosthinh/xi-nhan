@@ -1,15 +1,28 @@
-"""Incremental JSONL reader: per-file offsets, rotation/truncation, bounded ticks."""
+"""Incremental JSONL reader: per-file offsets, rotation/truncation, bounded ticks.
+
+Consumption model (findings 1+2): history is indexed once per root; filesystem
+changes land in a bounded, deduplicated dirty queue and only that queue is
+consumed on later polls. Observation registers BEFORE the initial enumeration
+and reconciles on overflow, restart or root replacement. Reads are append-only
+past a durable complete-line offset and an unchanged file version is never
+re-opened, so an unchanged poll costs zero history walks, zero transcript
+opens and zero per-path DB lookups (with a watcher present).
+"""
 
 from __future__ import annotations
 
 import json
 import os
+import queue
 import re
+import struct
+import threading
 import time
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Sequence
+from typing import Any, Callable, Iterator, NamedTuple, Sequence
 from urllib.parse import urlparse
 
 from agent.config import DEFAULTS, resolve_context_size
@@ -30,6 +43,7 @@ class LineRecord:
     offset: int  # byte offset of the line start within the file
     raw: bytes
     data: dict[str, Any]
+    mtime: float = 0.0  # file mtime at read time (background freshness)
 
 
 @dataclass
@@ -44,22 +58,364 @@ class TickStats:
 
 
 def file_identity(st: os.stat_result) -> str:
-    """Rotation heuristic: inode + ctime ns (both change when a file is replaced)."""
-    return f"{getattr(st, 'st_ino', 0)}:{getattr(st, 'st_ctime_ns', 0)}"
+    """Rotation heuristic: stable file identity (device + inode).
+
+    ctime is deliberately NOT part of the identity: on some filesystems it
+    changes on ordinary writes, which used to replay whole files. Legacy rows
+    stored "ino:ctime_ns"; _identity_matches still honours those on the inode.
+    """
+    ino = int(getattr(st, "st_ino", 0) or 0)
+    dev = int(getattr(st, "st_dev", 0) or 0)
+    if ino:
+        return f"i{dev}:{ino}"
+    return f"c{int(getattr(st, 'st_ctime_ns', 0) or 0)}"  # ponytail: no-inode FS
+
+
+def _identity_matches(stored: str | None, st: os.stat_result) -> bool:
+    """True when the stored identity still names this file (legacy rows too)."""
+    if not stored:
+        return True  # legacy row without identity: size-based checks apply
+    if stored == file_identity(st):
+        return True
+    if stored[:1] in ("i", "c"):
+        return False
+    # legacy "ino:ctime_ns": the inode half is the stable one
+    return stored.split(":", 1)[0] == str(int(getattr(st, "st_ino", 0) or 0))
+
+
+# ---------------------------------------------------------------------------
+# filesystem observation + dirty queue
+# ---------------------------------------------------------------------------
+
+class WatchEvent(NamedTuple):
+    kind: str  # "change" | "overflow"
+    path: str  # full path of the changed file, or the root on overflow
+
+
+class FsWatcher:
+    """Recursive observation of one or more roots (win32 below).
+
+    Events are hints: they may duplicate or arrive late. Losing one only
+    delays consumption until the next reconcile (overflow/restart/replacement).
+    """
+
+    on_event: Callable[[], None] | None = None
+
+    def add_root(self, root: Path) -> bool:
+        raise NotImplementedError
+
+    def poll(self) -> list[WatchEvent]:
+        raise NotImplementedError
+
+    def close(self) -> None:
+        pass
+
+
+_FILE_ACTION_REMOVED = 2
+_FILE_ACTION_MODIFIED = 3
+_NOTIFY_FILTER = 0x0000011F  # name|dir|size|last_write|creation (subtree)
+_ERROR_NOTIFY_ENUM_DIR = 1022
+_MAX_WATCH_EVENTS = 8192
+
+
+def _parse_notifications(data: bytes) -> Iterator[tuple[int, str]]:
+    off = 0
+    while off + 12 <= len(data):
+        next_off, action, name_len = struct.unpack_from("<III", data, off)
+        name = data[off + 12:off + 12 + name_len].decode("utf-16-le", "replace")
+        yield action, name.rstrip("\x00")
+        if not next_off:
+            break
+        off += next_off
+
+
+class WinDirWatcher(FsWatcher):
+    """ReadDirectoryChangesW observation; one blocking worker thread per root.
+
+    ponytail: one thread per root is fine for 1-2 roots; a WaitForMultipleObjects
+    loop would scale better if more roots ever appear.
+    """
+
+    def __init__(self) -> None:
+        self._events: queue.Queue[WatchEvent] = queue.Queue()
+        self._threads: list[threading.Thread] = []
+        self._handles: list[Any] = []
+        self._closed = False
+        self._overflowed = False
+
+    @staticmethod
+    def _kernel32() -> Any:
+        import ctypes
+        kernel32 = ctypes.windll.kernel32
+        kernel32.CreateFileW.restype = ctypes.c_void_p
+        kernel32.CreateFileW.argtypes = [
+            ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32,
+            ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p]
+        kernel32.ReadDirectoryChangesW.restype = ctypes.c_int32
+        kernel32.ReadDirectoryChangesW.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int32,
+            ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32),
+            ctypes.c_void_p, ctypes.c_void_p]
+        kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+        kernel32.GetLastError.restype = ctypes.c_uint32
+        kernel32.OpenThread.restype = ctypes.c_void_p
+        kernel32.OpenThread.argtypes = [ctypes.c_uint32, ctypes.c_int32,
+                                        ctypes.c_uint32]
+        kernel32.CancelSynchronousIo.restype = ctypes.c_int32
+        kernel32.CancelSynchronousIo.argtypes = [ctypes.c_void_p]
+        return kernel32
+
+    def add_root(self, root: Path) -> bool:
+        if os.name != "nt" or self._closed:
+            return False
+        kernel32 = self._kernel32()
+        FILE_LIST_DIRECTORY = 0x0001
+        share = 0x0001 | 0x0002 | 0x0004  # READ | WRITE | DELETE
+        OPEN_EXISTING = 3
+        FILE_FLAG_BACKUP_SEMANTICS = 0x02000000  # open a directory
+        handle = kernel32.CreateFileW(
+            str(root), FILE_LIST_DIRECTORY, share, None, OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS, None)
+        if not handle or handle == 0xFFFFFFFFFFFFFFFF:
+            return False
+        self._handles.append(handle)
+        t = threading.Thread(target=self._watch, args=(root, handle),
+                             name="fs-watch", daemon=True)
+        self._threads.append(t)
+        t.start()
+        return True
+
+    def _push(self, event: WatchEvent) -> None:
+        if self._events.qsize() >= _MAX_WATCH_EVENTS:
+            if not self._overflowed:
+                self._overflowed = True
+                self._events.put(WatchEvent("overflow", ""))
+            return
+        self._events.put(event)
+        if self.on_event is not None:
+            try:
+                self.on_event()
+            except Exception:
+                pass
+
+    def _watch(self, root: Path, handle: Any) -> None:
+        import ctypes
+        kernel32 = self._kernel32()
+        buf = ctypes.create_string_buffer(65536)
+        while not self._closed:
+            n = ctypes.c_uint32(0)
+            ok = kernel32.ReadDirectoryChangesW(
+                handle, buf, len(buf), True, _NOTIFY_FILTER,
+                ctypes.byref(n), None, None)
+            if not ok:
+                if kernel32.GetLastError() == _ERROR_NOTIFY_ENUM_DIR:
+                    # buffer overflow: tell the consumer to reconcile this root
+                    self._push(WatchEvent("overflow", str(root)))
+                    continue
+                break  # handle closed or root vanished
+            count = int(n.value)
+            if not count:
+                continue
+            for action, rel in _parse_notifications(buf.raw[:count]):
+                if action == _FILE_ACTION_REMOVED:
+                    continue  # deletion needs no read; truncation shows as size
+                p = root / rel
+                if p.suffix.lower() == ".jsonl":
+                    self._push(WatchEvent("change", str(p)))
+
+    def poll(self) -> list[WatchEvent]:
+        out: list[WatchEvent] = []
+        while True:
+            try:
+                out.append(self._events.get_nowait())
+            except queue.Empty:
+                return out
+
+    def close(self) -> None:
+        self._closed = True
+        kernel32 = self._kernel32()
+        # Unblock the workers first: closing a directory handle with an
+        # in-flight synchronous ReadDirectoryChangesW would deadlock.
+        for t in self._threads:
+            try:
+                th = kernel32.OpenThread(0x0001, False, t.ident)  # TERMINATE
+                if th:
+                    kernel32.CancelSynchronousIo(th)
+                    kernel32.CloseHandle(th)
+            except Exception:
+                pass
+        for handle in self._handles:
+            try:
+                kernel32.CloseHandle(handle)
+            except Exception:
+                pass
+        self._handles = []
+        for t in self._threads:
+            t.join(timeout=1.0)
+        self._threads = []
+
+
+def make_watcher() -> FsWatcher | None:
+    """Platform watcher (win32); None -> callers fall back to stat sweeps."""
+    if os.name != "nt":
+        return None
+    try:
+        return WinDirWatcher()
+    except Exception:
+        return None
+
+
+@dataclass(frozen=True)
+class FileVersion:
+    """Last examined file version: identity + how far consumption reached."""
+    size: int
+    mtime_ns: int
+    ino: int
+    offset: int  # durable offset at the last complete newline
+    truncated: bool  # budget-stopped with complete bytes still pending
+
+
+def _version_of(st: os.stat_result) -> tuple[int, int, int]:
+    return (int(st.st_size), int(st.st_mtime_ns), int(getattr(st, "st_ino", 0) or 0))
+
+
+class HistoryIndex:
+    """Per-root file versions + bounded, deduplicated dirty queue.
+
+    Observation (the watch) registers BEFORE the initial enumeration so
+    writes during the walk still enqueue; queue overflow, process restart and
+    root replacement all reconcile with a fresh walk. Duplicate events are
+    absorbed by the queue's dedup set; dirty paths stay queued until budgets
+    permit progress.
+    """
+
+    def __init__(self, *, watcher: FsWatcher | None = None,
+                 max_queue: int = 4096) -> None:
+        self.watcher = watcher
+        self.versions: dict[str, FileVersion] = {}
+        self._dirty: OrderedDict[str, None] = OrderedDict()
+        self._roots: dict[str, int] = {}  # root -> dir inode (replacement check)
+        self._unwatched: set[str] = set()  # roots the watcher refused
+        self._reconcile: set[str] = set()
+        self._max_queue = max_queue
+
+    # -- dirty queue ------------------------------------------------------
+    def enqueue(self, path: str) -> None:
+        if self.watcher is None:
+            return  # stat-sweep mode re-discovers everything each tick
+        if path in self._dirty:
+            return  # dedup
+        if len(self._dirty) >= self._max_queue:
+            # queue overflow: recover the dropped paths via reconcile
+            self._reconcile.update(self._roots)
+            return
+        self._dirty[path] = None
+
+    def take_dirty(self) -> list[str]:
+        out = list(self._dirty)
+        self._dirty.clear()
+        return out
+
+    def take_key(self, key: str) -> bool:
+        return self._dirty.pop(key, None) is not None
+
+    def requeue_front(self, paths: Sequence[str]) -> None:
+        """Untouched budget leftovers keep their place at the queue head."""
+        if self.watcher is None or not paths:
+            return
+        merged: OrderedDict[str, None] = OrderedDict()
+        for key in paths:
+            merged[key] = None
+        for key in self._dirty:
+            merged.setdefault(key, None)
+        self._dirty = merged
+
+    def apply(self, marks: dict[str, FileVersion]) -> None:
+        """Commit examination marks only after the tick completed cleanly."""
+        self.versions.update(marks)
+        if self.watcher is not None:
+            for key, ver in marks.items():
+                if ver.truncated:
+                    self.enqueue(key)  # stay queued until fully consumed
+
+    def invalidate(self, path: str) -> None:
+        self.versions.pop(str(path), None)
+        self.enqueue(str(path))
+
+    def dirty_keys(self) -> list[str]:
+        return list(self._dirty)
+
+    # -- roots -------------------------------------------------------------
+    def prepare_root(self, root: Path) -> bool:
+        """Register observation first; True when a (re)walk is due.
+
+        Walks happen on first sight (restart), on reconcile flags (overflow),
+        when the root directory itself was replaced, and always for roots the
+        watcher refused (per-root stat-sweep fallback).
+        """
+        key = str(root)
+        try:
+            ino = int(getattr(root.stat(), "st_ino", 0) or 0)
+        except OSError:
+            return False  # missing root: quiet
+        seen = self._roots.get(key)
+        if seen is None:
+            ok = False
+            if self.watcher is not None:
+                ok = self.watcher.add_root(root)  # BEFORE enumeration
+                if not ok:
+                    self._unwatched.add(key)
+            self._roots[key] = ino
+            return True
+        if seen != ino:
+            self._roots[key] = ino  # root replaced
+            self._reconcile.discard(key)
+            return True
+        if key in self._reconcile:
+            self._reconcile.discard(key)
+            return True
+        return key in self._unwatched  # no observation: walk every tick
+
+    def seed(self, found: Sequence[Path]) -> None:
+        """Post-walk queue fill: everything pending gets its chance (dedup)."""
+        for f in found:
+            self.enqueue(str(f))
+
+    def pump(self, pattern: str = "**/*.jsonl") -> None:
+        """Pull watcher events into the queue; overflow flags reconcile."""
+        if self.watcher is None:
+            return
+        base = pattern.rsplit("/", 1)[-1]
+        for ev in self.watcher.poll():
+            if ev.kind == "overflow":
+                if ev.path:
+                    self._reconcile.add(ev.path)
+                else:
+                    self._reconcile.update(self._roots)
+                continue
+            p = Path(ev.path)
+            if p.match(pattern) or Path(p.name).match(base):
+                self.enqueue(ev.path)
 
 
 class JsonlReader:
     """Reads only new bytes past the stored offset; one writer store for progress.
 
-    Offset always points at the start of the first unconsumed byte; an incomplete
-    trailing line is simply not advanced past, so it is re-read next tick.
+    Offset always points at the start of the first unconsumed byte and only
+    advances past complete newlines. An unchanged file version (same size,
+    mtime and inode since the last examination) is never re-opened or looked
+    up in the DB, and a partially consumed file resumes at the durable offset
+    on growth instead of re-reading an unchanged tail.
     """
 
     def __init__(self, store: Store, *, max_files: int = 200,
-                 max_bytes: int = 5 * 1024 * 1024) -> None:
+                 max_bytes: int = 5 * 1024 * 1024,
+                 index: HistoryIndex | None = None,
+                 watcher: FsWatcher | None = None) -> None:
         self.store = store
         self.max_files = max_files
         self.max_bytes = max_bytes
+        self._index = index if index is not None else HistoryIndex(watcher=watcher)
 
     def discover(self, roots: Sequence[str | Path],
                  pattern: str = "**/*.jsonl") -> list[Path]:
@@ -80,45 +436,95 @@ class JsonlReader:
             except OSError:
                 continue
         found.sort(key=lambda item: item[0], reverse=True)
-        return [f for _, f in found]  # ponytail: full scan; cap processed files below
+        return [f for _, f in found]
 
     def tick(self, roots: Sequence[str | Path],
              on_record: Callable[[LineRecord], None],
              *, pattern: str = "**/*.jsonl") -> TickStats:
         """Process up to max_files / max_bytes of new data. Offset+writes commit together.
 
-        Files already fully consumed and unchanged are skipped for free so they
-        cannot starve other files of the per-tick file budget. Each file gets at
-        most max_bytes//4 (>=64KB) per tick so one huge mid-queue file cannot
-        starve newer/smaller files behind it.
+        With a watcher, only the dirty queue is consumed (cold/overflow
+        reconciles walk once). Without one (tests, watcher-less fallback) each
+        tick walks the roots but skips unchanged files in memory before any
+        DB lookup or open. Each file gets at most max_bytes//4 (>=64KB) per
+        tick so one huge mid-queue file cannot starve smaller files behind it.
         """
         stats = TickStats()
-        files = self.discover(roots, pattern=pattern)
-        stats.files_seen = len(files)
+        marks: dict[str, FileVersion] = {}
+        touched: list[str] = []
+        try:
+            self._run_tick(roots, on_record, pattern, stats, marks, touched)
+        except BaseException:
+            # A failed tick must replay: unmarked files stay dirty.
+            self._index.requeue_front([k for k in touched if k not in marks])
+            raise
+        self._index.apply(marks)
+        return stats
+
+    def _run_tick(self, roots: Sequence[str | Path],
+                  on_record: Callable[[LineRecord], None], pattern: str,
+                  stats: TickStats, marks: dict[str, FileVersion],
+                  touched: list[str]) -> None:
+        self._index.pump(pattern)
+        if self._index.watcher is not None:
+            work: list[Path] = []
+            for root in roots:
+                if self._index.prepare_root(Path(root)):
+                    found = self.discover([root], pattern=pattern)  # the walk
+                    stats.files_seen += len(found)
+                    self._index.seed(found)
+                    work.extend(found)
+            queued = self._index.take_dirty()
+            seen = {str(p) for p in work}
+            work.extend(Path(k) for k in queued if k not in seen)
+        else:
+            work = self.discover(roots, pattern=pattern)
+            stats.files_seen = len(work)
         per_file_cap = max(64 * 1024, self.max_bytes // 4)
-        for path in files:
+        leftover: list[str] = []
+        for i, path in enumerate(work):
             if stats.files_read >= self.max_files or stats.bytes_read >= self.max_bytes:
+                leftover = [str(p) for p in work[i:]]
                 break
-            if self._is_current(path):
-                continue
+            key = str(path)
+            touched.append(key)
             try:
-                self._read_file(path, on_record, stats, cap=per_file_cap)
+                st = path.stat()
+            except OSError:
+                continue  # vanished mid-tick
+            try:
+                done = self._process(path, st, on_record, stats, marks, cap=per_file_cap)
             except OSError as exc:
                 stats.errors.append(f"{path}: {exc}")
-        return stats
+                done = False
+            if not done:
+                leftover.append(key)  # budgets or errors: keep it queued
+        self._index.requeue_front(leftover)
 
     def pending_recent(self, roots: Sequence[str | Path], *,
                        pattern: str = "**/*.jsonl",
                        since_epoch: float) -> bool:
-        """True when any file modified at/after since_epoch still has unread bytes."""
-        for path in self.discover(roots, pattern=pattern):  # mtime desc
+        """True when any recent file still has unread bytes (index memory only)."""
+        since_ns = since_epoch * 1e9
+        root_paths = [Path(r) for r in roots]
+
+        def under(key: str) -> bool:
             try:
-                st = path.stat()
-            except OSError:
+                p = Path(key)
+            except ValueError:
+                return False
+            return any(p == r or r in p.parents for r in root_paths)
+
+        for key, ver in self._index.versions.items():
+            if not under(key):
                 continue
-            if st.st_mtime < since_epoch:
-                break  # rest are older too
-            if not self._is_current(path):
+            if (ver.truncated or ver.offset < ver.size) and ver.mtime_ns >= since_ns:
+                return True
+        for key in self._index.dirty_keys():
+            if not under(key):
+                continue
+            ver = self._index.versions.get(key)
+            if ver is None or ver.mtime_ns >= since_ns:
                 return True
         return False
 
@@ -131,10 +537,10 @@ class JsonlReader:
               max_ticks: int = _DRAIN_MAX_TICKS) -> TickStats:
         """Repeat tick() until the recent set is consumed or the deadline hits.
 
-        Honest consistent cut for --once: newest files first (tick order), looped
-        until no recent file has pending bytes, bounded by max_seconds so deep
-        history / live tails that never settle cannot stall the snapshot.
-        clock() supplies deadline seconds (monotonic-style; tests inject fakes).
+        Honest consistent cut for --once: newest files first (tick order),
+        looped until no recent file has pending bytes, bounded by max_seconds
+        so deep history / live tails that never settle cannot stall the
+        snapshot. clock() supplies deadline seconds (tests inject fakes).
         """
         now = clock or time.monotonic
         deadline = now() + max_seconds
@@ -151,8 +557,6 @@ class JsonlReader:
             total.parse_errors += s.parse_errors
             total.errors.extend(s.errors)
             # Nothing consumable (mid-line tails only): waiting won't help this cut.
-            # Checked before pending_recent: with no progress, both branches break,
-            # so the second full directory glob is dead work. (identical outcomes)
             if s.records == 0 and s.resets == 0 and s.parse_errors == 0:
                 break
             if not self.pending_recent(roots, pattern=pattern,
@@ -162,39 +566,33 @@ class JsonlReader:
                 break
         return total
 
-    def _is_current(self, path: Path) -> bool:
-        """True when the file is fully consumed and its identity is unchanged."""
-        try:
-            st = path.stat()
-        except OSError:
-            return True  # vanished: nothing to read this tick
-        row = self.store.get_file(str(path))
-        if row is None:
-            return False
-        offset = int(row["offset"])
-        if offset != st.st_size:
-            return False  # growth, truncation, or incomplete tail pending
-        if row["identity"] and row["identity"] != file_identity(st):
-            return False  # replaced under the same path
-        return True
-
-    def _read_file(self, path: Path, on_record: Callable[[LineRecord], None],
-                   stats: TickStats, *, cap: int | None = None) -> None:
+    # -- per-file ---------------------------------------------------------
+    def _process(self, path: Path, st: os.stat_result,
+                 on_record: Callable[[LineRecord], None], stats: TickStats,
+                 marks: dict[str, FileVersion], *, cap: int | None) -> bool:
+        """Examine one file; True when its version mark is final for this tick."""
         key = str(path)
-        try:
-            st = path.stat()
-        except FileNotFoundError:
-            # Rotated away; keep the row so a future replacement is detected by identity.
-            return
+        known = self._index.versions.get(key)
+        if (known is not None and not known.truncated
+                and (known.size, known.mtime_ns, known.ino) == _version_of(st)):
+            return True  # unchanged since the last examination: no DB, no open
+        return self._read_file(path, st, on_record, stats, marks, cap=cap)
+
+    def _read_file(self, path: Path, st: os.stat_result,
+                   on_record: Callable[[LineRecord], None], stats: TickStats,
+                   marks: dict[str, FileVersion], *,
+                   cap: int | None = None) -> bool:
+        key = str(path)
         row = self.store.get_file(key)
-        offset = 0
         identity = file_identity(st)
+        ino = int(getattr(st, "st_ino", 0) or 0)
+        offset = 0
         reset = False
         if row is not None:
             offset = int(row["offset"])
             if st.st_size < offset:
                 reset = True  # truncation
-            elif row["identity"] and row["identity"] != identity:
+            elif row["identity"] and not _identity_matches(row["identity"], st):
                 reset = True  # rotation / replaced file
             elif not row["identity"] and st.st_size < int(row["size"]):
                 reset = True  # legacy row without identity
@@ -202,11 +600,18 @@ class JsonlReader:
             offset = 0
             stats.resets += 1
 
+        if (not reset and row is not None and row["identity"]
+                and offset == st.st_size):
+            # Fully consumed and the identity still matches: remember the
+            # version in memory and never open the file.
+            marks[key] = FileVersion(st.st_size, st.st_mtime_ns, ino, offset, False)
+            return True
+
         remaining_budget = max(0, self.max_bytes - stats.bytes_read)
         if cap is not None:
             remaining_budget = min(remaining_budget, cap)
         if remaining_budget <= 0:
-            return
+            return False  # budgets: stays dirty
 
         with path.open("rb") as f:
             f.seek(offset)
@@ -222,17 +627,20 @@ class JsonlReader:
 
         last_nl = data.rfind(b"\n")
         if last_nl < 0:
-            # No complete new line: keep offset, incomplete tail waits for next tick.
+            # No complete new line: keep the durable offset, and remember the
+            # examined version so an unchanged tail is never re-opened.
             self._maybe_save(path, st, offset, identity, reset, stats)
-            return
+            marks[key] = FileVersion(st.st_size, st.st_mtime_ns, ino, offset, False)
+            return True
 
         complete = data[: last_nl + 1]
         new_offset = offset + last_nl + 1
-        lines = complete.split(b"\n")
-        for idx, line in enumerate(lines[:-1]):  # trailing "" after final \n
+        cursor = offset  # running byte cursor over ALL lines: linear, not quadratic
+        for line in complete.split(b"\n")[:-1]:  # trailing "" after final \n
+            line_offset = cursor
+            cursor += len(line) + 1
             if not line.strip():
                 continue
-            line_offset = offset + sum(len(l) + 1 for l in lines[:idx])
             try:
                 parsed = json.loads(line.decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError):
@@ -242,12 +650,17 @@ class JsonlReader:
                 stats.parse_errors += 1
                 continue
             stats.records += 1
-            on_record(LineRecord(path=key, offset=line_offset, raw=line, data=parsed))
+            on_record(LineRecord(path=key, offset=line_offset, raw=line,
+                                 data=parsed, mtime=st.st_mtime))
 
         self.store.save_file(
             key, size=st.st_size, mtime=st.st_mtime, offset=new_offset,
             identity=identity, last_read_at=rfc3339(datetime.now(timezone.utc)),
         )
+        # Budget cut mid-file leaves complete bytes pending -> stay queued.
+        truncated = offset + len(data) < st.st_size
+        marks[key] = FileVersion(st.st_size, st.st_mtime_ns, ino, new_offset, truncated)
+        return not truncated
 
     def _maybe_save(self, path: Path, st: os.stat_result, offset: int,
                     identity: str, reset: bool, stats: TickStats) -> None:

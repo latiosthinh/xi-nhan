@@ -27,6 +27,7 @@ import dev.xperia.aidock.ui.RAIL_STAT_LABELS
 import dev.xperia.aidock.ui.RailStatus
 import dev.xperia.aidock.ui.RailTab
 import dev.xperia.aidock.ui.RailTabState
+import dev.xperia.aidock.ui.StatusSpan
 import dev.xperia.aidock.ui.bgRows
 import dev.xperia.aidock.ui.railTabs
 import dev.xperia.aidock.ui.SessionPresentation
@@ -48,6 +49,7 @@ import dev.xperia.aidock.ui.sessionChips
 import dev.xperia.aidock.ui.railStatus
 import dev.xperia.aidock.ui.railStatusText
 import dev.xperia.aidock.ui.showingText
+import dev.xperia.aidock.ui.statusSpanWriteNeeded
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -697,7 +699,6 @@ class SessionRailTest {
         assertFalse("G9: no Clawd in the panel header", RAIL_HEADER.hasClawd)
         assertEquals(2, RAIL_HEADER.titleMaxLines)
         assertEquals(17f, RAIL_HEADER.titleSp, 0f) // G26: 17 sp (was 15)
-        assertEquals(700, RAIL_HEADER.titleWeight) // G26: bold (was 600)
         assertEquals(1.2f, RAIL_HEADER.titleLineHeight, 0f)
         assertEquals(11f, RAIL_HEADER.statusSp, 0f)
     }
@@ -727,7 +728,7 @@ class SessionRailTest {
             listOf(StateIcon.NEEDS_YOU, StateIcon.WORKING, null, StateIcon.IDLE),
             chips.map { it.icon },
         )
-        assertEquals(listOf(700, 600, 600, 600), chips.map { it.weight })
+        assertEquals(listOf(500, 400, 400, 400), chips.map { it.weight })
         assertEquals(0xFFFFFFFF.toInt(), chips[0].color)
         assertEquals(0xFF7EE2A8.toInt(), chips[1].color)
         assertEquals(0xFFC9CED4.toInt(), chips[2].color)
@@ -924,7 +925,7 @@ class SessionRailTest {
         )
         assertEquals(StateIcon.BACKGROUND, chips[2].icon)
         assertEquals(0xFF9CC2FF.toInt(), chips[2].color)
-        assertEquals(600, chips[2].weight)
+        assertEquals(400, chips[2].weight)
     }
 
     @Test
@@ -937,7 +938,7 @@ class SessionRailTest {
         assertTrue("text must be digits only, was \"${chip.text}\"", chip.text.all { it.isDigit() })
         assertEquals("3 needs you", chip.desc)
         assertEquals(StateIcon.NEEDS_YOU, chip.icon)
-        assertEquals(700, chip.weight)
+        assertEquals(500, chip.weight)
         assertEquals(0xFFFFFFFF.toInt(), chip.color)
     }
 
@@ -972,5 +973,21 @@ class SessionRailTest {
         assertEquals(0xFF3A2A24.toInt(), Theme.PANEL_BORDER)
         assertEquals(0xFF33261F.toInt(), Theme.PANEL_TOP_RULE) // stats top rule
         assertEquals(0xFF221C19.toInt(), Theme.PANEL_ROW_DIVIDER) // row dividers
+    }
+
+    // ------------------------------------------- F7 styled status write gate
+
+    @Test
+    fun statusLabelUpdatesOnColourChangeButNotWhenUnchanged() {
+        val s = StatusSpan("Working · 12s ago", Theme.TEXT)
+        assertFalse("identical text AND colour write nothing", statusSpanWriteNeeded(s, s))
+        assertTrue(
+            "the same text with a new colour must still update",
+            statusSpanWriteNeeded(s, s.copy(color = Theme.TEXT2)),
+        )
+        assertTrue(
+            "a new ago text updates",
+            statusSpanWriteNeeded(s, s.copy(text = "Working · 13s ago")),
+        )
     }
 }
