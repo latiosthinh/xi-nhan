@@ -14,13 +14,13 @@ import kotlin.math.ceil
 import kotlin.math.floor
 
 /**
- * One limit meter (limits-proto `.track`): a 12 px track with quarter marks at
+ * One limit meter (limits-proto `.track`): an 18 px track with quarter marks at
  * 25/50/75%, a gradient used fill with glow, a faint projected segment ending
  * in a hollow dot, and a short even-pace tick above the line. Pure row maths
  * lives in LimitsView.kt (JVM-tested); this view only draws what it is told.
  * B2: fixed canvas height — WRAP_CONTENT measured 0 and nothing rendered.
- * D3: track top sits at METER_TRACK_TOP_DP from the content top (13 px, the
- * bar centred on the old line); the 18 px pace tick and the 28 px end dot draw
+ * D3: track top sits at METER_TRACK_TOP_DP from the content top (10 px, the
+ * bar centred 19 px down); the 27 px pace tick and the 42 px end dot draw
  * in the glow pad, so nothing clips. G1: the canvas is the content plus
  * METER_GLOW_PAD_DP of glow room on each side — the used-fill glow is clipped
  * to this view and needs that room to fade out without a cut-off edge.
@@ -277,9 +277,9 @@ class MeterView @JvmOverloads constructor(
 
     private companion object {
         val QUARTER_MARKS = intArrayOf(25, 50, 75) // hoisted: never per-draw
-        const val MARK_W_DP = 1.333f         // quarter mark width (4 px, 2x was 2 px)
-        const val END_STROKE_DP = 2f         // end dot ring (6 px, 2x was 3 px)
-        const val GLOW_DP = 16f              // used-fill glow (48 px, 2x was 24 px)
+        const val MARK_W_DP = 2f             // quarter mark width (6 px, 1.5x was 4 px)
+        const val END_STROKE_DP = 3f         // end dot ring (9 px, 1.5x was 6 px)
+        const val GLOW_DP = 24f              // used-fill glow (72 px, 1.5x was 48 px)
         const val PROJ_ALPHA = 71            // ~28%
         const val USED_START_ALPHA = 0x66
         const val GLOW_ALPHA = 0x40

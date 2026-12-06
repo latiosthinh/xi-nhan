@@ -119,7 +119,7 @@ class MeterViewUpdateTest {
 
     @Test
     fun glowBoxCoversTheBlurSupportOnEverySide() {
-        val radius = 24f // 8 dp at density 3
+        val radius = 72f // 24 dp at density 3
         val sigma = radius * 0.57735f + 0.5f
         val pad = kotlin.math.ceil(3.5f * sigma) + 1f
         val box = glowBox(inset = 7f, top = 72f, bottom = 90f, usedX = 300f, blurRadiusPx = radius)
@@ -132,7 +132,7 @@ class MeterViewUpdateTest {
 
     @Test
     fun glowBoxGrowsWithTheFillExtent() {
-        val radius = 24f
+        val radius = 72f
         val narrow = glowBox(7f, 72f, 90f, 200f, radius)
         val wide = glowBox(7f, 72f, 90f, 300f, radius)
         assertTrue(wide.right > narrow.right)

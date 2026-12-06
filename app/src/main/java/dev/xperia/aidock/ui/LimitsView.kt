@@ -136,11 +136,11 @@ val SPEND_FIGURE_DP = 72f / 3f      // spend figures           72 px
 val SPEND_LABEL_DP = 24f / 3f       // spend labels            24 px
 val AVG_LINE_DP = 24f / 3f          // avg line                24 px
 val CHART_LABEL_DP = 20f / 3f       // chart labels            20 px
-val METER_TRACK_DP = 12f / 3f       // meter line height       12 px (2x: was 6)
-val PACE_TICK_W_DP = 6f / 3f        // pace tick width          6 px (2x: was 3)
-val PACE_TICK_H_DP = 18f / 3f       // pace tick height        18 px (was 12)
+val METER_TRACK_DP = 18f / 3f       // meter line height       18 px (1.5x: was 12)
+val PACE_TICK_W_DP = 9f / 3f        // pace tick width          9 px (1.5x: was 6)
+val PACE_TICK_H_DP = 27f / 3f       // pace tick height        27 px (1.5x: was 18)
 val TICK_GAP_DP = 4f / 3f           // pace tick above track    4 px
-val END_DOT_DP = 28f / 3f           // end dot diameter        28 px (2x: was 14)
+val END_DOT_DP = 42f / 3f           // end dot diameter        42 px (1.5x: was 28)
 val SLIDE_PAD_H_DP = 16f / 3f       // slide padding, sides    16 px
 val SLIDE_PAD_TOP_DP = 36f / 3f     // slide padding, top      36 px
 val COL_GAP_DP = 88f / 3f           // column gap (left col -> hairline) 88 px
@@ -148,24 +148,29 @@ val PCT_COL_DP = 208f / 3f          // big-number column       208 px
 
 // Extra prototype geometry (CSS px x 2 = device px).
 val PCT_TEXT_GAP_DP = 36f / 3f      // pct column to text (18 CSS)
-// D3 meter canvas: the bar is centred on the old meter line, 19 px below the
-// content top, so a 12 px track starts at 13 px (was 16 px for 6 px). The
-// content box stays 28 px so the name line and caption keep their positions.
-// The 18 px pace tick and the 6 px quarter-mark overhang draw in the pad.
+// D3 meter canvas: the bar is centred 19 px below the content top, so the
+// 18 px track starts at 10 px. The content box is 28 px. The 27 px pace tick
+// (plus its 4 px gap and round cap) and the 42 px end dot draw in the pad.
+// The top margin (20 px) and caption margin (12 px) open the space the tick
+// and end dot need, so neither touches the name line or the caption.
 val METER_BAR_CENTRE_DP = 19f / 3f
-val METER_TRACK_TOP_DP = METER_BAR_CENTRE_DP - METER_TRACK_DP / 2f // 13 px
+val METER_TRACK_TOP_DP = METER_BAR_CENTRE_DP - METER_TRACK_DP / 2f // 10 px
 val METER_BOTTOM_OVER_DP = 6f / 3f  // quarter-mark overhang below track  6 px
 val METER_HEIGHT_DP = 28f / 3f      // layout content box, fixed: 28 px
 // G1: glow drawing room — the used-fill shadow is clipped to the MeterView
 // canvas (software layer), so the canvas is grown by this pad on each side and
 // the bar block (tick + track + overhang) stays at its exact layout position.
-// 36 px covers the 16 dp glow's fade above and below the track.
-val METER_GLOW_PAD_DP = 36f / 3f   // glow room, each side        36 px
-// D3 prototype gaps (device px): name-line box bottom -> track top = 22
-// (6 margin + 16 track offset); track bottom -> caption box top = 14
-// (6 bottom overhang + 8 caption margin).
-val METER_TOP_DP = 6f / 3f          // meter top margin (22 - 16)
-val CAPTION_TOP_DP = 8f / 3f        // caption top margin (14 - 6)
+// 72 px (24 dp) matches the 24 dp glow: the fade is ~2 sigma by the view edge.
+val METER_GLOW_PAD_DP = 72f / 3f   // glow room, each side        72 px
+// Gaps (device px): name-line box bottom -> content top = 20 (the tick needs
+// room above the track); content bottom -> caption box top = 12.
+val METER_TOP_DP = 20f / 3f         // meter top margin: 20 px
+val CAPTION_TOP_DP = 12f / 3f       // caption top margin: 12 px
+// The caption sits 18 px lower than before, and the meter block below the name
+// line is trimmed by 48 px at its bottom, so the row block keeps its measured
+// 110 px height and the row stays centred where it was: name line and % stay.
+val METER_BOTTOM_TRIM_DP = 48f / 3f // meter bottom margin: -48 px
+val CAPTION_HANG_DP = 18f / 3f      // caption bottom margin: -18 px
 val HEADER_PAD_BOTTOM_DP = 28f / 3f // header -> first row (14 CSS)
 val SPEND_PAD_START_DP = 20f        // hairline -> spend text (30 CSS = 60 px)
 val SLIDE_PAD_BOTTOM_DP = 4f        // slide padding, bottom (6 CSS = 12 px)
@@ -872,7 +877,10 @@ class LimitsView @JvmOverloads constructor(
             gravity = Gravity.CENTER_VERTICAL
         }
         // B3: rows are equal-weight units spaced evenly in the available height.
-        val limitColumn = LinearLayout(context).apply { orientation = VERTICAL }
+        val limitColumn = LinearLayout(context).apply {
+            orientation = VERTICAL
+            clipChildren = false
+        }
         body.addView(
             limitColumn,
             LayoutParams(0, LayoutParams.MATCH_PARENT, 1.5f),
@@ -937,6 +945,8 @@ class LimitsView @JvmOverloads constructor(
         val row = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            // The caption and the 27 px pace tick overhang the 110 px block.
+            clipChildren = false
         }
         // Big number + "%" centred vertically on the 3-line block.
         val pctWrap = LinearLayout(context).apply {
@@ -954,7 +964,12 @@ class LimitsView @JvmOverloads constructor(
         pctWrap.addView(pctSign, wrapWrap().apply { marginStart = dpf(SIGN_GAP_DP) })
         row.addView(pctWrap, LayoutParams(dpf(PCT_COL_DP), LayoutParams.WRAP_CONTENT))
 
-        val rest = LinearLayout(context).apply { orientation = VERTICAL }
+        // The meter's glow pad and the caption overhang draw past this block's
+        // measured 110 px box, so the block must not clip its children.
+        val rest = LinearLayout(context).apply {
+            orientation = VERTICAL
+            clipChildren = false
+        }
         val line1 = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -990,6 +1005,10 @@ class LimitsView @JvmOverloads constructor(
             meter,
             LayoutParams(LayoutParams.MATCH_PARENT, dpf(METER_HEIGHT_DP + 2 * METER_GLOW_PAD_DP)).apply {
                 topMargin = dpf(METER_TOP_DP) - dpf(METER_GLOW_PAD_DP)
+                // LinearLayout never lets a negative margin shrink the block, so
+                // the glow pad below the meter is trimmed here (the caption
+                // margin below adds the same amount back).
+                bottomMargin = -dpf(METER_BOTTOM_TRIM_DP)
             },
         )
 
@@ -1001,7 +1020,13 @@ class LimitsView @JvmOverloads constructor(
         val capRight = text(CAPTION_DP, Theme.TEXT3, "")
         capRow.addView(capLeft, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         capRow.addView(capRight, wrapWrap())
-        rest.addView(capRow, matchWrap().apply { topMargin = dpf(CAPTION_TOP_DP) - dpf(METER_GLOW_PAD_DP) })
+        rest.addView(
+            capRow,
+            matchWrap().apply {
+                topMargin = dpf(CAPTION_TOP_DP) - dpf(METER_GLOW_PAD_DP) + dpf(METER_BOTTOM_TRIM_DP)
+                bottomMargin = -dpf(CAPTION_HANG_DP)
+            },
+        )
 
         row.addView(
             rest,
