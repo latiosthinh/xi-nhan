@@ -136,11 +136,11 @@ val SPEND_FIGURE_DP = 72f / 3f      // spend figures           72 px
 val SPEND_LABEL_DP = 24f / 3f       // spend labels            24 px
 val AVG_LINE_DP = 24f / 3f          // avg line                24 px
 val CHART_LABEL_DP = 20f / 3f       // chart labels            20 px
-val METER_TRACK_DP = 6f / 3f        // meter line height        6 px
-val PACE_TICK_W_DP = 3f / 3f        // pace tick width          3 px
-val PACE_TICK_H_DP = 12f / 3f       // pace tick height        12 px
+val METER_TRACK_DP = 12f / 3f       // meter line height       12 px (2x: was 6)
+val PACE_TICK_W_DP = 6f / 3f        // pace tick width          6 px (2x: was 3)
+val PACE_TICK_H_DP = 18f / 3f       // pace tick height        18 px (was 12)
 val TICK_GAP_DP = 4f / 3f           // pace tick above track    4 px
-val END_DOT_DP = 14f / 3f           // end dot diameter        14 px
+val END_DOT_DP = 28f / 3f           // end dot diameter        28 px (2x: was 14)
 val SLIDE_PAD_H_DP = 16f / 3f       // slide padding, sides    16 px
 val SLIDE_PAD_TOP_DP = 36f / 3f     // slide padding, top      36 px
 val COL_GAP_DP = 88f / 3f           // column gap (left col -> hairline) 88 px
@@ -148,18 +148,19 @@ val PCT_COL_DP = 208f / 3f          // big-number column       208 px
 
 // Extra prototype geometry (CSS px x 2 = device px).
 val PCT_TEXT_GAP_DP = 36f / 3f      // pct column to text (18 CSS)
-// D3 meter canvas: track top = tick overhang (12 tick + 4 gap = 16 px) below
-// the canvas top; below the track only the 6 px quarter-mark overhang is
-// reserved (the 14 px end dot needs 4 px about the track centre). Canvas is
-// tick-overhang + track + bottom-overhang = 16 + 6 + 6 = 28 px.
-val METER_TRACK_TOP_DP = PACE_TICK_H_DP + TICK_GAP_DP // 16 px
+// D3 meter canvas: the bar is centred on the old meter line, 19 px below the
+// content top, so a 12 px track starts at 13 px (was 16 px for 6 px). The
+// content box stays 28 px so the name line and caption keep their positions.
+// The 18 px pace tick and the 6 px quarter-mark overhang draw in the pad.
+val METER_BAR_CENTRE_DP = 19f / 3f
+val METER_TRACK_TOP_DP = METER_BAR_CENTRE_DP - METER_TRACK_DP / 2f // 13 px
 val METER_BOTTOM_OVER_DP = 6f / 3f  // quarter-mark overhang below track  6 px
-val METER_HEIGHT_DP = METER_TRACK_TOP_DP + METER_TRACK_DP + METER_BOTTOM_OVER_DP // 28 px
+val METER_HEIGHT_DP = 28f / 3f      // layout content box, fixed: 28 px
 // G1: glow drawing room — the used-fill shadow is clipped to the MeterView
 // canvas (software layer), so the canvas is grown by this pad on each side and
 // the bar block (tick + track + overhang) stays at its exact layout position.
-// 24 px covers the shadow's fade (it reaches the background ~21 px out).
-val METER_GLOW_PAD_DP = 24f / 3f   // glow room, each side        24 px
+// 36 px covers the 16 dp glow's fade above and below the track.
+val METER_GLOW_PAD_DP = 36f / 3f   // glow room, each side        36 px
 // D3 prototype gaps (device px): name-line box bottom -> track top = 22
 // (6 margin + 16 track offset); track bottom -> caption box top = 14
 // (6 bottom overhang + 8 caption margin).

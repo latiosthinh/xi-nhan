@@ -60,10 +60,10 @@ class LimitsLayoutSizesTest {
         assertPx("SPEND_LABEL_DP", SPEND_LABEL_DP, 24)
         assertPx("AVG_LINE_DP", AVG_LINE_DP, 24)
         assertPx("CHART_LABEL_DP", CHART_LABEL_DP, 20)
-        assertPx("METER_TRACK_DP", METER_TRACK_DP, 6)
-        assertPx("PACE_TICK_W_DP", PACE_TICK_W_DP, 3)
-        assertPx("PACE_TICK_H_DP", PACE_TICK_H_DP, 12)
-        assertPx("END_DOT_DP", END_DOT_DP, 14)
+        assertPx("METER_TRACK_DP", METER_TRACK_DP, 12)
+        assertPx("PACE_TICK_W_DP", PACE_TICK_W_DP, 6)
+        assertPx("PACE_TICK_H_DP", PACE_TICK_H_DP, 18)
+        assertPx("END_DOT_DP", END_DOT_DP, 28)
         assertPx("SLIDE_PAD_H_DP", SLIDE_PAD_H_DP, 16)
         assertPx("SLIDE_PAD_TOP_DP", SLIDE_PAD_TOP_DP, 36)
         assertPx("COL_GAP_DP", COL_GAP_DP, 88)
@@ -80,40 +80,37 @@ class LimitsLayoutSizesTest {
     @Test
     fun meterGapsAreDerivedFromCanvasGeometry() {
         // G1: the meter canvas grows by the glow pad on each side and the
-        // layout margins shrink by the same pad, so every gap below is the
-        // prototype number and the meter line cannot move.
+        // layout margins shrink by the same pad, so the name line and caption
+        // keep their positions and the meter line cannot move.
         val meterTopMargin = METER_TOP_DP - METER_GLOW_PAD_DP
         val trackTopInView = METER_GLOW_PAD_DP + METER_TRACK_TOP_DP
         val captionTopMargin = CAPTION_TOP_DP - METER_GLOW_PAD_DP
         val trackBottomInView = trackTopInView + METER_TRACK_DP
-        // name-line box bottom -> TRACK top = top margin + track offset = 6 + 16.
+        // name-line box bottom -> TRACK top = 6 + 13 (was 6 + 16 for a 6 px track).
         assertEquals(
-            "name-line -> track top must be 22px",
-            22,
+            "name-line -> track top must be 19px",
+            19,
             px(meterTopMargin + trackTopInView),
         )
-        // TRACK bottom -> caption box top = bottom overhang + caption margin = 6 + 8.
+        // Bar centre stays on the old line: content top + 19 px, as before.
         assertEquals(
-            "track bottom -> caption top must be 14px",
-            14,
+            "bar centre must stay at 19px",
+            19,
+            px(METER_TRACK_TOP_DP + METER_TRACK_DP / 2f),
+        )
+        // TRACK bottom -> caption box top = 11 px: the caption box stays at 36 px.
+        assertEquals(
+            "track bottom -> caption top must be 11px",
+            11,
             px(METER_HEIGHT_DP + 2 * METER_GLOW_PAD_DP - trackBottomInView + captionTopMargin),
         )
-        // Content = tick overhang + track + bottom overhang = 16 + 6 + 6.
-        assertEquals(
-            "meter content must be 28px",
-            28,
-            px(METER_TRACK_TOP_DP + METER_TRACK_DP + METER_BOTTOM_OVER_DP),
-        )
-        assertEquals(
-            "METER_HEIGHT_DP must equal the derived content height",
-            px(METER_TRACK_TOP_DP + METER_TRACK_DP + METER_BOTTOM_OVER_DP),
-            px(METER_HEIGHT_DP),
-        )
+        // Content box is fixed at 28 px (name line and caption do not move).
+        assertEquals("meter content box must be 28px", 28, px(METER_HEIGHT_DP))
         // G1: the view canvas = content + glow room on each side.
         assertEquals(
             "meter canvas must be content + 2 x glow pad",
+            100,
             px(METER_HEIGHT_DP + 2 * METER_GLOW_PAD_DP),
-            px(METER_GLOW_PAD_DP + METER_TRACK_TOP_DP + METER_TRACK_DP + METER_BOTTOM_OVER_DP + METER_GLOW_PAD_DP),
         )
     }
 
