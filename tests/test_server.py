@@ -1494,5 +1494,154 @@ class TestLeasePublishing(CoreCase):
         self.assertEqual(len(claude["sessions"]), 3)
 
 
+class TestTimeDrivenPublish(CoreCase):
+    """Finding 4: lease/hold/stale crossings publish each transition once."""
+
+    def _session(self, opaque: str, at: datetime, state: str) -> None:
+        self.store.upsert_session(provider="claude", opaque_id=opaque,
+                                  source_id=f"sid-{opaque}", project="p",
+                                  state=state, last_activity=rfc3339(at))
+        self.store.merge_session_fields(
+            provider="claude", opaque_id=opaque, source_id=f"sid-{opaque}",
+            fields={"started_at": rfc3339(at), "last_activity_at": rfc3339(at)})
+
+    def test_lease_expiry_publishes_exactly_once(self) -> None:
+        from agent.state import StateTimings
+        core = self.make_core()
+        lease = StateTimings.from_config(self.cfg).work_lease_seconds
+        t0 = datetime.now(timezone.utc).replace(microsecond=0)
+        self._session("s-lease-1", t0, "working")
+        _new, changed = core.detect_changes(t0)
+        self.assertTrue(changed)  # session appeared
+
+        crossing = core.next_transition_at(t0)
+        assert crossing is not None
+        self.assertAlmostEqual((crossing - t0).total_seconds(), lease, delta=1)
+
+        _new, changed = core.detect_changes(t0 + timedelta(seconds=5))
+        self.assertFalse(changed)  # no writes, no crossing yet
+
+        _new, changed = core.detect_changes(t0 + timedelta(seconds=lease + 1))
+        self.assertTrue(changed)  # time-driven working -> idle flip
+        _new, changed = core.detect_changes(t0 + timedelta(seconds=lease + 2))
+        self.assertFalse(changed)  # published exactly once
+
+    def test_next_transition_tracks_hold_and_stale_crossings(self) -> None:
+        from agent.state import StateTimings
+        core = self.make_core()
+        timings = StateTimings.from_config(self.cfg)
+        t0 = datetime.now(timezone.utc).replace(microsecond=0)
+        self._session("s-done-1", t0 - timedelta(seconds=10), "done")
+        self._session("s-work-1", t0, "working")
+        core.detect_changes(t0)
+
+        crossing = core.next_transition_at(t0)
+        assert crossing is not None
+        # done holds for done_hold_seconds from its last activity
+        self.assertAlmostEqual((crossing - t0).total_seconds(),
+                               timings.done_hold_seconds - 10, delta=1)
+
+        # a freshness stale crossing is tracked too (and can be the nearest)
+        budget = float(getattr(self.cfg, "freshness_budget_seconds", 900))
+        self.store.set_meta("claude:local_log_last_success",
+                            rfc3339(t0 - timedelta(seconds=budget - 5)))
+        core.detect_changes(t0)
+        crossing = core.next_transition_at(t0)
+        assert crossing is not None
+        self.assertAlmostEqual((crossing - t0).total_seconds(), 5, delta=1)
+
+
+class TestIdleDetectCost(CoreCase):
+    """Finding 4: an unchanged detect never walks rows or meta again."""
+
+    def _counting_detect(self, core: AgentCore, at: datetime):
+        calls = {"meta": 0, "sessions": 0, "totals": 0}
+        orig_meta = self.store.get_meta
+        orig_sessions = self.store.list_sessions
+        orig_totals = self.store.session_token_totals
+
+        def meta(key):
+            calls["meta"] += 1
+            return orig_meta(key)
+
+        def sessions(*args, **kwargs):
+            calls["sessions"] += 1
+            return orig_sessions(*args, **kwargs)
+
+        def totals(*args, **kwargs):
+            calls["totals"] += 1
+            return orig_totals(*args, **kwargs)
+
+        self.store.get_meta = meta  # type: ignore[assignment]
+        self.store.list_sessions = sessions  # type: ignore[assignment]
+        self.store.session_token_totals = totals  # type: ignore[assignment]
+        try:
+            result = core.detect_changes(at)
+        finally:
+            self.store.get_meta = orig_meta  # type: ignore[assignment]
+            self.store.list_sessions = orig_sessions  # type: ignore[assignment]
+            self.store.session_token_totals = orig_totals  # type: ignore[assignment]
+        return result, calls
+
+    def test_idle_detect_is_free_on_cache_hit(self) -> None:
+        core = self.make_core()
+        t0 = datetime.now(timezone.utc).replace(microsecond=0)
+        core.detect_changes(t0)  # warm the fingerprint cache
+        (_new, changed), calls = self._counting_detect(
+            core, t0 + timedelta(seconds=1))
+        self.assertFalse(changed)
+        self.assertEqual(calls, {"meta": 0, "sessions": 0, "totals": 0})
+
+    def test_polling_meta_writes_do_not_invalidate(self) -> None:
+        core = self.make_core()
+        t0 = datetime.now(timezone.utc).replace(microsecond=0)
+        core.detect_changes(t0)  # warm
+        # polling metadata: attempt stamps + the revision counter itself
+        self.store.set_meta("claude:local_log_last_attempt", rfc3339(t0))
+        self.store.set_meta("codex:local_log_last_attempt", rfc3339(t0))
+        with core.lock:
+            core._bump_locked()
+        (_new, changed), calls = self._counting_detect(
+            core, t0 + timedelta(seconds=1))
+        self.assertFalse(changed)
+        self.assertEqual(calls["sessions"], 0)  # no row walk / token re-agg
+        self.assertEqual(calls["totals"], 0)
+
+
+class TestCollectorWakeups(CoreCase):
+    """Finding 4: the collector wakes for deadlines, not ten times a second."""
+
+    def test_collector_sleeps_until_real_deadlines(self) -> None:
+        cfg = make_config(
+            paths={
+                "claudeLogRoot": str(self.logdir),
+                "codexSessionsRoot": str(self.codexdir),
+                "store": str(self.root / "state.db"),
+            },
+            pairingToken=TOKEN,
+            lan={"enabled": False, "token": "lan-token"},
+            pollIntervals={"claudeLimitsSeconds": 10 ** 9,
+                           "ingestSeconds": 30, "liveTailSeconds": 30},
+        )
+        core = AgentCore(cfg, self.store,
+                         [ClaudeProvider(cfg), CodexProvider(cfg)])
+        server = AgentServer(core, token=TOKEN, port=0, collect=True)
+        waits: list[float] = []
+        orig_wait = server._wake.wait
+
+        def counting_wait(timeout=None):
+            if timeout is not None:
+                waits.append(timeout)
+            return orig_wait(timeout)
+
+        server._wake.wait = counting_wait  # type: ignore[assignment]
+        server.start()
+        self.addCleanup(server.stop)
+        time.sleep(1.2)
+        server.stop()
+        # deadline-sized sleeps (live/ingest 30 s): no 0.1 s polling
+        self.assertLessEqual(len(waits), 4, waits)
+        self.assertTrue(all(t > 0.15 for t in waits[1:]), waits)
+
 if __name__ == "__main__":
     unittest.main()
