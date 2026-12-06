@@ -8,7 +8,6 @@ import android.graphics.RadialGradient
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.os.Build
 import android.util.AttributeSet
 import android.util.TypedValue
 import android.view.Gravity
@@ -536,8 +535,8 @@ class LimitsView @JvmOverloads constructor(
         val iconSize = dpf(ICON_DP)
         row.addView(appIconView(context, p.displayName, 4), LayoutParams(iconSize, iconSize))
         row.addView(
-            text(SLIDE_TITLE_DP, Theme.TEXT, p.displayName, weight600()).apply {
-                letterSpacing = -0.01f
+            text(SLIDE_TITLE_DP, Theme.TEXT, p.displayName, Type.w600()).apply {
+                letterSpacing = Type.LS_TITLE
             },
             LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
                 marginStart = dpf(HD_GAP_DP)
@@ -593,9 +592,9 @@ class LimitsView @JvmOverloads constructor(
             orientation = HORIZONTAL
             gravity = Gravity.BOTTOM
         }
-        val pct = text(BIG_PCT_DP, Theme.TEXT, "", weight200()).apply {
+        val pct = text(BIG_PCT_DP, Theme.TEXT, "", Type.w200()).apply {
             includeFontPadding = false
-            letterSpacing = -0.04f
+            letterSpacing = Type.LS_DISPLAY
         }
         val pctSign = text(PCT_SIGN_DP, Theme.GREEN, "%").apply {
             translationY = -dpf(PCT_SIGN_RAISE_DP).toFloat()
@@ -609,7 +608,7 @@ class LimitsView @JvmOverloads constructor(
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val title = text(LIMIT_NAME_DP, Theme.TEXT, limitTitle(l), weight500())
+        val title = text(LIMIT_NAME_DP, Theme.TEXT, limitTitle(l), Type.w500())
         line1.addView(title, wrapWrap())
         val status = text(STATUS_DP, Theme.TEXT2, "")
         val dot = dot(Theme.TEXT2, 1f)
@@ -710,9 +709,9 @@ class LimitsView @JvmOverloads constructor(
         val col = LinearLayout(context).apply { orientation = VERTICAL }
         col.addView(text(SPEND_LABEL_DP, Theme.TEXT3, label), matchWrap())
         col.addView(
-            text(SPEND_FIGURE_DP, color, value, weight200()).apply {
+            text(SPEND_FIGURE_DP, color, value, Type.w200()).apply {
                 includeFontPadding = false
-                letterSpacing = -0.03f
+                letterSpacing = Type.LS_FIGURE
             },
             matchWrap(),
         )
@@ -758,19 +757,6 @@ class LimitsView @JvmOverloads constructor(
     private fun dp(v: Int): Int = Theme.dp(v, this)
 
     private fun dpf(v: Float): Int = (v * resources.displayMetrics.density + 0.5f).toInt()
-
-    // ponytail: weights are exact on API 28+ only — drop fallbacks at minSdk 28.
-    private fun weight200(): Typeface =
-        if (Build.VERSION.SDK_INT >= 28) Typeface.create(Typeface.DEFAULT, 200, false)
-        else Typeface.DEFAULT
-
-    private fun weight500(): Typeface =
-        if (Build.VERSION.SDK_INT >= 28) Typeface.create(Typeface.DEFAULT, 500, false)
-        else Typeface.DEFAULT
-
-    private fun weight600(): Typeface =
-        if (Build.VERSION.SDK_INT >= 28) Typeface.create(Typeface.DEFAULT, 600, false)
-        else Typeface.DEFAULT_BOLD
 
     /**
      * Slide background (B6): a soft elliptical provider pool from [tintGlowGeometry]
