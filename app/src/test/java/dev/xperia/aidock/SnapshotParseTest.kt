@@ -18,6 +18,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 
 class SnapshotParseTest {
@@ -344,6 +345,19 @@ class SnapshotParseTest {
  * R4: the probe is AUTHENTICATED pinned-TLS + 200 — bare TCP never counts.
  */
 class UsbFallbackTest {
+
+    /**
+     * Robolectric's init (any earlier class in this worker) prepends
+     * android-all's Conscrypt/BC providers to the JVM-global Security list
+     * (see ApiClientPairingRaceTest); Conscrypt's handshake blocks forever on
+     * a bare TCP server instead of honouring the probe's SO_TIMEOUT. Restore
+     * the JDK TLS stack before probing.
+     */
+    @Before
+    fun restoreJdkTlsProviders() {
+        java.security.Security.removeProvider("Conscrypt")
+        java.security.Security.removeProvider("BC")
+    }
 
     /** Synthetic probe token (fixture, not a secret). */
     private val token = "test-token-0123456789"

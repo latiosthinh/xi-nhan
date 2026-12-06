@@ -60,19 +60,41 @@ class TailReader(JsonlReader):
 
     Shares the files-table offsets with full-discovery drains, so live tails
     and full ingest can alternate on the same paths without double-reading.
+    With a watcher the dirty queue answers "changed?" without re-checking
+    every tracked path: an unchanged poll performs zero stats, opens and
+    per-path DB lookups.
     """
 
     def read_paths(self, paths: Iterable[str],
                    on_record: Callable[[LineRecord], None]) -> TickStats:
         stats = TickStats()
-        for raw in paths:
-            path = Path(raw)
-            if self._is_current(path):
-                continue
-            try:
-                self._read_file(path, on_record, stats)
-            except OSError as exc:
-                stats.errors.append(f"{path}: {exc}")
+        marks: dict[str, Any] = {}
+        touched: list[str] = []
+        try:
+            for raw in paths:
+                path = Path(raw)
+                key = str(path)
+                touched.append(key)
+                if self._index.watcher is not None:
+                    dirty = self._index.take_key(key)
+                    known = self._index.versions.get(key)
+                    if not dirty and known is not None and not known.truncated:
+                        continue  # unchanged tracked tail: no stat at all
+                try:
+                    st = path.stat()
+                except OSError:
+                    continue
+                try:
+                    done = self._process(path, st, on_record, stats, marks, cap=None)
+                except OSError as exc:
+                    stats.errors.append(f"{path}: {exc}")
+                    done = False
+                if not done:
+                    self._index.requeue_front([key])
+        except BaseException:
+            self._index.requeue_front([k for k in touched if k not in marks])
+            raise
+        self._index.apply(marks)
         return stats
 
 
