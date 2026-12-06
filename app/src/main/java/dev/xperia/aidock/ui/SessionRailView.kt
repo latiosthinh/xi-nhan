@@ -82,6 +82,12 @@ const val RAIL_PANEL_RADIUS_DP = 8
 const val RAIL_ACCENT_HEIGHT_DP = 2
 const val RAIL_PANEL_TOP_PADDING_DP = 12
 
+/** G27: the stats grid starts this far under the tab strip; row 0's centering band starts up there (above the cell box) and ends at the first rule. */
+const val RAIL_STATS_TOP_MARGIN_DP = 6
+
+/** G27: Agents/Tasks rows start this far below the tab underline — matching the Details first-row label tops (measured on the 480 dpi phone: "Sessions" 34 px, "Last active" 32 px below the underline; token 11 dp = 33 px, within 1 px of both). */
+const val RAIL_TABS_CONTENT_TOP_GAP_DP = 11
+
 /** G26 eyebrow (9 sp bold uppercase, 0.12 em tracking, orange, 3 dp to the title). */
 const val RAIL_EYEBROW_SP = 9f
 const val RAIL_EYEBROW_PROJECT = "PROJECT"
@@ -1160,7 +1166,11 @@ class SessionRailView @JvmOverloads constructor(
                     orientation = HORIZONTAL
                     for (col in 0 until 2) {
                         addView(
-                            statCell(RAIL_STAT_LABELS[row * 2 + col]),
+                            statCell(
+                                RAIL_STAT_LABELS[row * 2 + col],
+                                // Row 0's band reaches up to the tab underline (the grid's topMargin).
+                                topBandDp = if (row == 0) RAIL_STATS_TOP_MARGIN_DP else 0,
+                            ),
                             LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply {
                                 if (col > 0) marginStart = dp(10)
                             },
@@ -1174,7 +1184,7 @@ class SessionRailView @JvmOverloads constructor(
         // grid takes the slack) / Agents rows / Tasks rows, one visible at a
         // time. The action row below stays put in all three tabs (panel-v51).
         detailsWrap.addView(stats, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f).apply {
-            topMargin = dp(6)
+            topMargin = dp(RAIL_STATS_TOP_MARGIN_DP)
         })
         buildBgRows(agentsWrap, agentSlots, agentsOverflow)
         buildBgRows(tasksWrap, taskSlots, tasksOverflow)
@@ -1183,10 +1193,10 @@ class SessionRailView @JvmOverloads constructor(
         ))
         contentWrap.addView(agentsWrap, FrameLayout.LayoutParams(
             LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT,
-        ))
+        ).apply { topMargin = dp(RAIL_TABS_CONTENT_TOP_GAP_DP) })
         contentWrap.addView(tasksWrap, FrameLayout.LayoutParams(
             LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT,
-        ))
+        ).apply { topMargin = dp(RAIL_TABS_CONTENT_TOP_GAP_DP) })
         addView(contentWrap, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
 
         // ---- action row: Show on PC (flex 1) + Sessions (52) / End (52)
@@ -1460,8 +1470,13 @@ class SessionRailView @JvmOverloads constructor(
      * tails (the "ago" g) may kiss the divider in the worst case.
      * ponytail: zero padding is the ceiling; restore 5 0 4 if the header
      * ever gets shorter (drop the eyebrow or a status line).
+     *
+     * The label+value(+chips) block is centered between the rules that bound
+     * the row. [topBandDp] is extra band above the cell box (row 0 reaches
+     * up to the tab underline — the grid's topMargin): centering in that
+     * taller band equals CENTER_VERTICAL with a matching bottom padding.
      */
-    private fun statCell(labelText: String): LinearLayout {
+    private fun statCell(labelText: String, topBandDp: Int = 0): LinearLayout {
         val label = TextView(context).apply {
             text = labelText
             setTextSize(TypedValue.COMPLEX_UNIT_DIP, 9f)
@@ -1487,6 +1502,8 @@ class SessionRailView @JvmOverloads constructor(
         statChipFlows.add(chips)
         val inner = LinearLayout(context).apply {
             orientation = VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            if (topBandDp > 0) setPadding(0, 0, 0, dp(topBandDp))
             addView(label, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
             addView(value, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
                 topMargin = dp(1)
