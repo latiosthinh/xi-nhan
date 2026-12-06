@@ -726,7 +726,7 @@ class LimitsView @JvmOverloads constructor(
                 lp.width = w
                 dots.getChildAt(i).layoutParams = lp
             }
-            dots.getChildAt(i).background.setTint(if (i == pageIndex) Theme.TEXT else Theme.SECTION_RULE)
+            dots.getChildAt(i).background.setTint(if (i == pageIndex) Theme.ORANGE else Theme.SECTION_RULE)
         }
     }
 
