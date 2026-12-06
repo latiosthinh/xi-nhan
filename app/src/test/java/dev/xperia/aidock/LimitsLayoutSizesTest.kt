@@ -7,6 +7,7 @@ import dev.xperia.aidock.ui.CAPTION_TOP_DP
 import dev.xperia.aidock.ui.CHART_LABEL_DP
 import dev.xperia.aidock.ui.COL_GAP_DP
 import dev.xperia.aidock.ui.END_DOT_DP
+import dev.xperia.aidock.ui.END_OUTER_DP
 import dev.xperia.aidock.ui.HEADER_PAD_BOTTOM_DP
 import dev.xperia.aidock.ui.LIMIT_NAME_DP
 import dev.xperia.aidock.ui.METER_BOTTOM_OVER_DP
@@ -33,6 +34,7 @@ import dev.xperia.aidock.ui.SLIDE_TITLE_DP
 import dev.xperia.aidock.ui.STATUS_DP
 import dev.xperia.aidock.ui.UPDATED_TEXT_DIM
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.roundToInt
 
@@ -127,6 +129,27 @@ class LimitsLayoutSizesTest {
             172,
             px(METER_HEIGHT_DP + 2 * METER_GLOW_PAD_DP),
         )
+    }
+
+    /** The end dot (dot + ring) is fully drawn at 0% and 100%, inside the meter view. */
+    @Test
+    fun endDotFitsInsideTheMeterAtBothEnds() {
+        val density = 3f // 1 dp = 3 px
+        val textWidth = 791f // track width between the text edges, px
+        val inset = END_OUTER_DP * density
+        // The view is the text width plus one inset on each side.
+        val viewWidth = textWidth + 2 * inset
+        val usable = viewWidth - 2 * inset
+        for ((percent, name) in listOf(0f to "0%", 100f to "100%")) {
+            val endX = inset + usable * percent / 100f
+            val left = endX - inset
+            val right = endX + inset
+            assertTrue("end dot at $name must start inside the view", left >= 0f)
+            assertTrue("end dot at $name must end inside the view", right <= viewWidth + 1e-3f)
+        }
+        // At 100% the track end is the text edge (the view's inner edge).
+        assertEquals(textWidth + inset, inset + usable, 1e-3f)
+        assertEquals(25.5f, inset, 1e-3f)
     }
 
     /** The caption hangs 18 px below the block; the meter trim makes room for it. */

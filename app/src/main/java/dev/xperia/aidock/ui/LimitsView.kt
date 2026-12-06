@@ -141,6 +141,10 @@ val PACE_TICK_W_DP = 9f / 3f        // pace tick width          9 px (1.5x: was 
 val PACE_TICK_H_DP = 27f / 3f       // pace tick height        27 px (1.5x: was 18)
 val TICK_GAP_DP = 4f / 3f           // pace tick above track    4 px
 val END_DOT_DP = 42f / 3f           // end dot diameter        42 px (1.5x: was 28)
+val END_RING_DP = 9f / 3f           // end dot ring width       9 px (1.5x: was 6)
+// Outer radius of the end dot (dot + half ring): the track is inset by this so
+// the ring is drawn fully inside the meter at 0% and 100%.
+val END_OUTER_DP = END_DOT_DP / 2f + END_RING_DP / 2f // 8.5 dp = 25.5 px
 val SLIDE_PAD_H_DP = 16f / 3f       // slide padding, sides    16 px
 val SLIDE_PAD_TOP_DP = 36f / 3f     // slide padding, top      36 px
 val COL_GAP_DP = 88f / 3f           // column gap (left col -> hairline) 88 px
@@ -875,6 +879,8 @@ class LimitsView @JvmOverloads constructor(
         val body = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            // The meters' end dots reach past the text column on the right.
+            clipChildren = false
         }
         // B3: rows are equal-weight units spaced evenly in the available height.
         val limitColumn = LinearLayout(context).apply {
@@ -1004,6 +1010,10 @@ class LimitsView @JvmOverloads constructor(
         rest.addView(
             meter,
             LayoutParams(LayoutParams.MATCH_PARENT, dpf(METER_HEIGHT_DP + 2 * METER_GLOW_PAD_DP)).apply {
+                // The view is wider than the text column by the end-dot radius on
+                // each side, so the track ends still line up with the text edges.
+                marginStart = -dpf(END_OUTER_DP)
+                marginEnd = -dpf(END_OUTER_DP)
                 topMargin = dpf(METER_TOP_DP) - dpf(METER_GLOW_PAD_DP)
                 // LinearLayout never lets a negative margin shrink the block, so
                 // the glow pad below the meter is trimmed here (the caption

@@ -113,7 +113,9 @@ class MeterView @JvmOverloads constructor(
 
     override fun onDraw(canvas: Canvas) {
         val trackH = px(METER_TRACK_DP)
-        val inset = px(END_DOT_DP) / 2f
+        // The track and every mark map into [inset, width - inset], where inset
+        // is the end dot's outer radius (dot + ring), so the ring is never cut.
+        val inset = px(END_OUTER_DP)
         val usable = width - 2 * inset
         if (usable <= 0f) return
         // D3: known offset from the content top (tick overhang above the track),
@@ -178,7 +180,7 @@ class MeterView @JvmOverloads constructor(
             endFillPaint.color = Theme.BG
             canvas.drawCircle(endX, cy, r, endFillPaint)
             endStrokePaint.color = projColor
-            endStrokePaint.strokeWidth = px(END_STROKE_DP)
+            endStrokePaint.strokeWidth = px(END_RING_DP)
             canvas.drawCircle(endX, cy, r, endStrokePaint)
         }
 
@@ -278,7 +280,6 @@ class MeterView @JvmOverloads constructor(
     private companion object {
         val QUARTER_MARKS = intArrayOf(25, 50, 75) // hoisted: never per-draw
         const val MARK_W_DP = 2f             // quarter mark width (6 px, 1.5x was 4 px)
-        const val END_STROKE_DP = 3f         // end dot ring (9 px, 1.5x was 6 px)
         const val GLOW_DP = 24f              // used-fill glow (72 px, 1.5x was 48 px)
         const val PROJ_ALPHA = 71            // ~28%
         const val USED_START_ALPHA = 0x66
