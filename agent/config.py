@@ -5,8 +5,10 @@ from __future__ import annotations
 import copy
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -21,6 +23,9 @@ DEFAULTS: dict[str, Any] = {
         "token": "",
     },
     "pairingToken": "",
+    # Optional hub peers (more than one PC): see README "More than one PC".
+    # Empty/missing = single-PC behaviour, unchanged.
+    "peers": [],
     "providers": {
         "claude": {"enabled": True},
         "codex": {"enabled": True},
@@ -89,6 +94,12 @@ DEFAULTS: dict[str, Any] = {
 }
 
 _PRICE_FIELDS = ("input", "output", "cacheRead", "cacheWrite")
+
+# Peer entries (hub config). Names double as the `p~<name>~<id>` id prefix, so
+# they may not contain "~" or "/". Tokens are secrets (redacted like the others).
+_PEER_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$")
+_PEER_KEYS = frozenset({"name", "url", "token", "certPath"})
+_PEER_MIN_TOKEN_LEN = 32
 
 
 def resolve_price(price_table: dict[str, Any], model: str) -> dict[str, float] | None:
@@ -188,6 +199,46 @@ def _check_hhmm(value: Any, where: str) -> None:
              f"{where} must be a valid time HH:MM, got {value!r}")
 
 
+def _validate_peer_url(url: Any, where: str) -> None:
+    _require(isinstance(url, str) and url, f"{where}.url must be a non-empty https URL")
+    try:
+        parts = urlsplit(url)
+        port = parts.port  # raises ValueError on a bad port
+    except ValueError:
+        raise ConfigError(f"{where}.url is not a valid URL") from None
+    _require(parts.scheme == "https" and bool(parts.hostname) and port is not None,
+             f"{where}.url must look like https://<ip>:<port> (explicit port, https)")
+    _require(parts.path in ("", "/") and not parts.query and not parts.fragment
+             and not parts.username and not parts.password,
+             f"{where}.url must be only https://<host>:<port>, no path or credentials")
+
+
+def _validate_peers(peers: Any) -> None:
+    """Hub peer list. Messages name the field, never a token value."""
+    _require(isinstance(peers, list), "peers must be a list of peer objects")
+    seen: set[str] = set()
+    for i, entry in enumerate(peers):
+        where = f"peers[{i}]"
+        _require(isinstance(entry, dict), f"{where} must be an object")
+        unknown = sorted(str(k) for k in entry if k not in _PEER_KEYS)
+        _require(not unknown, f"{where} has unknown keys {unknown}; allowed: {sorted(_PEER_KEYS)}")
+        name = entry.get("name")
+        _require(isinstance(name, str) and _PEER_NAME_RE.match(name) is not None,
+                 f"{where}.name must be 1-32 letters, digits, '-', '_' or '.', starting with a letter or digit")
+        _require(name not in seen, f"{where}.name {name!r} is listed more than once")
+        seen.add(name)
+        _validate_peer_url(entry.get("url"), where)
+        token = entry.get("token")
+        _require(isinstance(token, str) and token.strip() != "",
+                 f"{where}.token must be the peer's LAN token (non-empty string)")
+        t = token.strip()
+        _require(not t.startswith("REPLACE_") and len(t) >= _PEER_MIN_TOKEN_LEN,
+                 f"{where}.token is a placeholder or shorter than {_PEER_MIN_TOKEN_LEN} characters")
+        cert = entry.get("certPath")
+        _require(isinstance(cert, str) and cert.strip() != "",
+                 f"{where}.certPath must be the path to the peer's public certificate file")
+
+
 def _validate(data: dict[str, Any]) -> None:
     _require(isinstance(data, dict), f"config root must be a JSON object, got {type(data).__name__}")
 
@@ -281,6 +332,9 @@ def _validate(data: dict[str, Any]) -> None:
             _require(isinstance(v, int) and not isinstance(v, bool) and v >= 1,
                      f"codex.maxPlausibleTokensPerEvent must be a positive integer, got {v!r}")
 
+    if "peers" in data:
+        _validate_peers(data["peers"])
+
     if "timeZone" in data:
         _require(isinstance(data["timeZone"], str), f"timeZone must be a string, got {data['timeZone']!r}")
 
@@ -335,6 +389,11 @@ class Config:
         if not isinstance(entry, dict):
             return True
         return bool(entry.get("enabled", True))
+
+    @property
+    def peers(self) -> list[dict[str, Any]]:
+        """Validated hub peers (empty list = single PC)."""
+        return copy.deepcopy(self._data.get("peers") or [])
 
     @property
     def poll_intervals(self) -> dict[str, int]:

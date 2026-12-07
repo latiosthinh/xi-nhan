@@ -323,11 +323,16 @@ class TestAgentSourceHasNoOutwardAuth(unittest.TestCase):
 
     def test_authorization_header_only_for_own_loopback_and_server(self) -> None:
         # server.py reads the INBOUND header; __main__.py calls its own
-        # daemon on 127.0.0.1. Nothing else may mention Authorization.
-        allowed = {"server.py", "__main__.py"}
+        # daemon on 127.0.0.1; peers.py is the hub's outbound bearer to the
+        # configured peers only, and only behind the per-peer TLS pin. Nothing
+        # else may mention Authorization.
+        allowed = {"server.py", "__main__.py", "peers.py"}
         for path in self.sources():
             if "Authorization" in path.read_text(encoding="utf-8"):
                 self.assertIn(path.name, allowed, path.name)
+        peers = (REPO_ROOT / "agent" / "peers.py").read_text(encoding="utf-8")
+        self.assertIn("getpeercert(binary_form=True) != self._pin_der", peers)
+        self.assertIn("CERT_REQUIRED", peers)
         main = (REPO_ROOT / "agent" / "__main__.py").read_text(encoding="utf-8")
         for line in main.splitlines():
             if "Authorization" in line:

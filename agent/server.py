@@ -26,7 +26,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from agent.config import REPO_ROOT, Config
 from agent.providers.base import (
@@ -42,6 +42,7 @@ from agent.state import (
     resolve_pet_state,
     resolve_session_state,
 )
+from agent.peers import PeerHub
 from agent.store import Store, parse_rfc3339, rfc3339
 
 log = logging.getLogger("agent.server")
@@ -270,8 +271,10 @@ class AgentCore:
 
     def __init__(self, cfg: Config, store: Store, providers: list[Provider], *,
                  stream_id: str | None = None, started: datetime | None = None,
-                 absorb_history: bool = True, demo: bool = False) -> None:
+                 absorb_history: bool = True, demo: bool = False,
+                 demo_host: str | None = None) -> None:
         self.cfg = cfg
+        self.demo_host = demo_host or "MY-PC"
         self.store = store
         self.providers = list(providers)
         self.stream_id = stream_id or str(uuid.uuid4())
@@ -491,7 +494,7 @@ class AgentCore:
         if self.demo:
             # Demo screenshots must not leak machine specifics (repo rule):
             # neutral host name and RFC1918 example address, never the real PC.
-            host_name = "MY-PC"
+            host_name = self.demo_host
             lan_address = "192.168.1.50"
         else:
             host_name = host_display_name()
@@ -604,8 +607,13 @@ class EventHub:
 
     def __init__(self, core: AgentCore, *, debounce: float = DEBOUNCE_SECONDS,
                  queue_size: int = DEFAULT_QUEUE_SIZE, ring_size: int = RING_SIZE,
-                 flusher: bool = True) -> None:
+                 flusher: bool = True,
+                 view: Callable[[], dict[str, Any]] | None = None,
+                 revision: Callable[[], int] | None = None) -> None:
         self.core = core
+        # What the phone sees: the local snapshot, or the hub's merged one.
+        self._view = view if view is not None else core.assemble
+        self._revision = revision if revision is not None else core.revision
         self.debounce = debounce
         self.queue_size = queue_size
         self._lock = threading.Lock()
@@ -647,7 +655,7 @@ class EventHub:
             pending = self._pending
             self._pending = []
             self._dirty_since = None
-        snap = self.core.assemble()  # core.lock outside hub.lock
+        snap = self._view()  # core.lock outside hub.lock
         rev = int(snap["revision"])
         emitted_at = rfc3339(datetime.now(timezone.utc))
         events = [_Event(rev, "notification", {**n, "emittedAt": emitted_at})
@@ -679,9 +687,13 @@ class EventHub:
                 pass
 
     # -- clients ----------------------------------------------------------
+    def current_revision(self) -> int:
+        return int(self._revision())
+
     def subscribe(self, last_event_id: str | None) -> _Client:
         client = _Client(self.queue_size)
-        baseline = _Event(self.core.revision(), "snapshot", self.core.assemble())
+        snap = self._view()
+        baseline = _Event(int(snap["revision"]), "snapshot", snap)
         resume: list[_Event] = []
         with self._lock:
             if last_event_id is None:
@@ -760,10 +772,12 @@ def make_handler(core: AgentCore, hub: EventHub, *, token: str,
                  resolver: Callable[[dict[str, Any]], Any] | None = None,
                  open_timeout: float = OPEN_TIMEOUT_SECONDS,
                  ender: Callable[[dict[str, Any]], Any] | None = None,
-                 end_timeout: float = END_TIMEOUT_SECONDS) -> type[BaseHTTPRequestHandler]:
+                 end_timeout: float = END_TIMEOUT_SECONDS,
+                 peers: PeerHub | None = None) -> type[BaseHTTPRequestHandler]:
     """Factory: token auth on every request (before route lookup on both
     listeners); the LAN variant serves GET + POST /v1/sessions/{id}/{open,end}
-    only."""
+    only. With `peers` (hub) the default snapshot is the merged view and
+    `p~` ids are forwarded; `?scope=local` always answers this PC only."""
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "XiNhan/1.0"
@@ -820,11 +834,15 @@ def make_handler(core: AgentCore, hub: EventHub, *, token: str,
 
         # -- routes -------------------------------------------------------
         def do_GET(self) -> None:  # noqa: N802
-            path = urlparse(self.path).path
+            parsed = urlparse(self.path)
+            path = parsed.path
             if not self._require_auth():
                 return
             if path == "/v1/snapshot":
+                local_only = (parse_qs(parsed.query).get("scope") or [""])[-1] == "local"
                 snap = core.assemble()
+                if peers is not None and not local_only:
+                    snap = peers.view(snap)
                 self._send_json(200, snap)
             elif path == "/v1/events":
                 self._handle_events()
@@ -1083,7 +1101,7 @@ def make_handler(core: AgentCore, hub: EventHub, *, token: str,
                     try:
                         ev = client.queue.get(timeout=HEARTBEAT_SECONDS)
                     except queue.Empty:
-                        rev = core.revision()
+                        rev = hub.current_revision()
                         self._write_sse(
                             "heartbeat",
                             {"revision": rev, "at": rfc3339(datetime.now(timezone.utc))},
@@ -1163,10 +1181,16 @@ class AgentServer:
                  open_resolver: Callable[[dict[str, Any]], Any] | None = None,
                  open_timeout: float = OPEN_TIMEOUT_SECONDS,
                  end_resolver: Callable[[dict[str, Any]], Any] | None = None,
-                 end_timeout: float = END_TIMEOUT_SECONDS) -> None:
+                 end_timeout: float = END_TIMEOUT_SECONDS,
+                 peer_hub: PeerHub | None = None) -> None:
         self.core = core
         self.token = token
-        self.hub = EventHub(core, **(hub_options or {}))
+        self.peer_hub = peer_hub
+        view = (None if peer_hub is None
+                else (lambda: peer_hub.view(core.assemble())))
+        revision = None if peer_hub is None else peer_hub.revision
+        self.hub = EventHub(core, view=view, revision=revision,
+                            **(hub_options or {}))
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._threads: list[threading.Thread] = []
@@ -1182,7 +1206,8 @@ class AgentServer:
 
         handler = make_handler(core, self.hub, token=token, lan_only=False,
                                resolver=open_resolver, open_timeout=open_timeout,
-                               ender=end_resolver, end_timeout=end_timeout)
+                               ender=end_resolver, end_timeout=end_timeout,
+                               peers=peer_hub)
         self.httpd = ThreadingHTTPServer((host, port), handler)
         self.httpd.daemon_threads = True
         self.port = int(self.httpd.server_address[1])
@@ -1246,7 +1271,8 @@ class AgentServer:
             bind = "0.0.0.0"
         handler = make_handler(self.core, self.hub, token=token, lan_only=True,
                                resolver=resolver, open_timeout=open_timeout,
-                               ender=ender, end_timeout=end_timeout)
+                               ender=ender, end_timeout=end_timeout,
+                               peers=self.peer_hub)
         last_err: OSError | None = None
         for candidate in (want_port, want_port + 1):
             try:
@@ -1295,6 +1321,8 @@ class AgentServer:
                     "serial": self._serial,
                 },
                 name="usb", daemon=True))
+        if self.peer_hub is not None:
+            self.peer_hub.start(on_change=lambda: self.hub.mark_dirty())
         for t in self._threads:
             t.start()
         log.info("listening loopback=%s://127.0.0.1:%s lan=%s",
@@ -1309,6 +1337,8 @@ class AgentServer:
             if w is not None:
                 w.close()
         self.hub.stop()
+        if self.peer_hub is not None:
+            self.peer_hub.stop()
         if self._started:
             # shutdown() blocks forever when serve_forever never ran.
             self.httpd.shutdown()

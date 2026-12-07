@@ -6,6 +6,7 @@ import argparse
 import json
 import logging
 import os
+import re
 import signal
 import ssl
 import sys
@@ -27,9 +28,12 @@ from agent.server import (
     resolve_loopback_token,
     token_problem,
 )
+from agent.peers import PeerHub, PeerSetupError
+from agent.server import detect_lan_address
 from agent.store import Store, rfc3339
 
 log = logging.getLogger("agent.cli")
+DEMO_HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,31}$")
 
 LOCK_PATH = REPO_ROOT / "runtime" / "agent.lock"
 
@@ -126,7 +130,8 @@ def _seed_limits_gate(store: Store, now: datetime) -> None:
 
 
 def assemble_local(cfg: Config, *, demo: bool = False,
-                   scene: str = "default") -> dict[str, Any]:
+                   scene: str = "default",
+                   demo_host: str | None = None) -> dict[str, Any]:
     """One consistent cut: single ingest pass + harvest + assemble.
 
     Demo uses an ISOLATED in-memory store pre-seeded with the scenario before
@@ -140,13 +145,13 @@ def assemble_local(cfg: Config, *, demo: bool = False,
         scenario = None
         if demo:
             from agent.providers.demo import DemoScenario
-            scenario = DemoScenario(cfg, scene)
+            scenario = DemoScenario(cfg, scene, host_name=demo_host)
             scenario.seed(store, datetime.now(timezone.utc))
         providers = build_providers(cfg, demo=demo, store=store, scenario=scenario)
         now = datetime.now(timezone.utc)
         if not demo:
             _seed_limits_gate(store, now)
-        core = AgentCore(cfg, store, providers, demo=demo)
+        core = AgentCore(cfg, store, providers, demo=demo, demo_host=demo_host)
         with core.lock:
             for p in providers:
                 p.ingest(store, now)
@@ -221,10 +226,29 @@ def fetch_daemon_snapshot(cfg: Config, info: dict[str, Any],
 # commands
 # ---------------------------------------------------------------------------
 
+def cmd_peer_info(cfg: Config) -> int:
+    """Setup helper for a PC that will be a peer: its LAN URL and public cert path.
+
+    Prints no token. The user copies the LAN token from their own config.
+    """
+    cert, _key = resolve_cert_paths(str(cfg.lan.get("certPath") or "certs/lan.pem"))
+    ip = detect_lan_address()
+    host = ip or "<this PC's LAN IP>"
+    print(f"LAN URL:   https://{host}:{cfg.port}")
+    print(f"Cert file: {cert}")
+    print("Copy the LAN token from this PC's config (lan.token, or pairingToken "
+          "if lan.token is empty) into the hub's peers entry. This command never prints it.")
+    if not cfg.lan.get("enabled"):
+        print("Note: lan.enabled is false here; turn LAN on for this PC before a hub can reach it.")
+    if not cert.is_file():
+        print("Note: the cert file does not exist yet; start this PC's agent once with LAN on to create it.")
+    return 0
+
+
 def cmd_once(cfg: Config, port: int, *, demo: bool = False,
-             scene: str = "default") -> int:  # noqa: ARG001 - port for symmetry
+             scene: str = "default", demo_host: str | None = None) -> int:  # noqa: ARG001 - port for symmetry
     if demo:
-        snap = assemble_local(cfg, demo=True, scene=scene)
+        snap = assemble_local(cfg, demo=True, scene=scene, demo_host=demo_host)
         json.dump(snap, sys.stdout, indent=2, ensure_ascii=False)
         sys.stdout.write("\n")
         return 0
@@ -251,7 +275,7 @@ def cmd_once(cfg: Config, port: int, *, demo: bool = False,
 
 
 def _run_server(cfg: Config, port: int, *, demo: bool,
-                scene: str = "default") -> int:
+                scene: str = "default", demo_host: str | None = None) -> int:
     if demo:
         store = Store(":memory:")
     else:
@@ -259,21 +283,28 @@ def _run_server(cfg: Config, port: int, *, demo: bool,
     scenario = None
     if demo:
         from agent.providers.demo import DemoScenario
-        scenario = DemoScenario(cfg, scene)
+        scenario = DemoScenario(cfg, scene, host_name=demo_host)
         scenario.seed(store, datetime.now(timezone.utc))
     token = resolve_loopback_token(cfg, store)
     lan = dict(cfg.lan)
     try:
+        peer_hub = PeerHub.from_config(cfg)
+    except PeerSetupError as exc:
+        print(f"peer setup failed: {exc}", file=sys.stderr)
+        store.close()
+        return 1
+    try:
         core = AgentCore(cfg, store,
                          build_providers(cfg, demo=demo, store=store,
                                          scenario=scenario),
-                         demo=demo)
+                         demo=demo, demo_host=demo_host)
         server = AgentServer(
             core, token=token, port=port,
             lan=lan if lan.get("enabled") else None,
             lan_token=resolve_lan_token(cfg, store),
             usb=not demo,
             demo=demo,
+            peer_hub=peer_hub,
         )
     except LanSetupError as exc:
         print(f"LAN start failed: {exc}", file=sys.stderr)
@@ -285,14 +316,17 @@ def _run_server(cfg: Config, port: int, *, demo: bool,
         store.close()
         return 1
 
-    try:
-        acquire_lock(server.port)
-    except RuntimeError as exc:
-        print(str(exc), file=sys.stderr)
-        print("use `py -m agent --once` to read a running daemon", file=sys.stderr)
-        server.stop()
-        store.close()
-        return 1
+    # Demo runs use an in-memory store and never touch the daemon's state, so
+    # they skip the single-instance lock (a demo peer and demo hub can share a PC).
+    if not demo:
+        try:
+            acquire_lock(server.port)
+        except RuntimeError as exc:
+            print(str(exc), file=sys.stderr)
+            print("use `py -m agent --once` to read a running daemon", file=sys.stderr)
+            server.stop()
+            store.close()
+            return 1
 
     server.start()
     mode = "demo" if demo else "real"
@@ -314,7 +348,8 @@ def _run_server(cfg: Config, port: int, *, demo: bool,
         pass
     finally:
         server.stop()
-        release_lock()
+        if not demo:
+            release_lock()
         store.close()
     return 0
 
@@ -346,11 +381,19 @@ def main(argv: list[str] | None = None) -> int:
                         help="repeatable demo scenario (implies --demo): "
                              "default coverage set, exactly ten tiles, "
                              "overcapacity, or empty")
+    parser.add_argument("--demo-host", metavar="NAME", default=None,
+                        help="demo only: report this host name (a second demo PC "
+                             "for the hub check); implies --demo")
     parser.add_argument("--config", metavar="PATH", default=None,
                         help="config JSON path (default: config.json / example)")
     parser.add_argument("--port", type=int, default=None,
                         help="listen port (default: config port)")
+    parser.add_argument("command", nargs="?", choices=("peer-info",), default=None,
+                        help="peer-info: print this PC's LAN URL and cert path for a hub")
     args = parser.parse_args(argv)
+    if args.demo_host is not None and not DEMO_HOST_RE.match(args.demo_host):
+        print("--demo-host must be 1-32 letters, digits or '-'", file=sys.stderr)
+        return 2
 
     logging.basicConfig(
         stream=sys.stderr, level=logging.INFO,
@@ -362,13 +405,16 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:
         print(f"config error: {exc}", file=sys.stderr)
         return 1
+    if args.command == "peer-info":
+        return cmd_peer_info(cfg)
     port = int(args.port) if args.port else cfg.port
-    demo = bool(args.demo or args.demo_scene)
+    demo = bool(args.demo or args.demo_scene or args.demo_host)
     scene = args.demo_scene or "default"
+    demo_host = args.demo_host
 
     if args.once:
-        return cmd_once(cfg, port, demo=demo, scene=scene)
-    return _run_server(cfg, port, demo=demo, scene=scene)
+        return cmd_once(cfg, port, demo=demo, scene=scene, demo_host=demo_host)
+    return _run_server(cfg, port, demo=demo, scene=scene, demo_host=demo_host)
 
 
 if __name__ == "__main__":

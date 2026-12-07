@@ -212,11 +212,15 @@ class DemoScenario:
     leases. It stays idempotent per timestamp and cheap per call.
     """
 
-    def __init__(self, cfg: Any, scene: str = "default") -> None:
+    def __init__(self, cfg: Any, scene: str = "default", *,
+                 host_name: str | None = None) -> None:
         if scene not in SCENES:
             raise ValueError(f"unknown demo scene: {scene!r}")
         self.cfg = cfg
         self.scene = scene
+        # Demo-only second PC (hub tests): its projects get a distinct suffix so
+        # the same demo repo on two PCs shows as two projects.
+        self._project_suffix = f"-{host_name.lower()}" if host_name else ""
         self.max_sessions = int(getattr(cfg, "max_sessions_per_provider", 20))
         self._lock = threading.RLock()
         self._started: datetime | None = None
@@ -227,10 +231,15 @@ class DemoScenario:
         self._ended: set[str] = set()
         self._claude_tiles = _claude_tiles(scene, self.max_sessions)
         self._codex_tiles = _codex_tiles(scene)
+        for t in self._claude_tiles + self._codex_tiles:
+            t["project"] = self._project(t["project"])
         self._live_tiles = [
             t for t in self._claude_tiles + self._codex_tiles if t["live"]
         ]
         self._cycle = scene == "default"
+
+    def _project(self, name: str) -> str:
+        return name + self._project_suffix
 
     # -- helpers ----------------------------------------------------------
     def started(self, now: datetime) -> datetime:
@@ -402,7 +411,7 @@ class DemoScenario:
         for provider, source, model, days, tokens in hist:
             opaque = opaque_session_id(source)
             self._add_usage(store, provider=provider, opaque=opaque,
-                            source=source, project="nebula-api", model=model,
+                            source=source, project=self._project("nebula-api"), model=model,
                             ts=now - timedelta(days=days),
                             dedup_key=f"demo|{provider}|{source}|hist{days}d",
                             tokens=tokens)
@@ -514,7 +523,7 @@ class DemoScenario:
                                          "name": "Bash"}])
         apply_state_change(
             store, provider=_CLAUDE, opaque_id=opaque, source_id=source,
-            new_state=phase, ts=now, project=CYCLE_PROJECT, model=_CLAUDE_MODEL,
+            new_state=phase, ts=now, project=self._project(CYCLE_PROJECT), model=_CLAUDE_MODEL,
             pending_tools=pending, dedup_suffix=f"cycle-{cycle_no}",
         )
         fields: dict[str, Any] = {"last_activity_at": now_s}
@@ -529,7 +538,7 @@ class DemoScenario:
                                    source_id=source, fields=fields)
         self._cycle_state = (cycle_no, phase)
         self._add_usage(store, provider=_CLAUDE, opaque=opaque, source=source,
-                        project=CYCLE_PROJECT, model=_CLAUDE_MODEL, ts=now,
+                        project=self._project(CYCLE_PROJECT), model=_CLAUDE_MODEL, ts=now,
                         dedup_key=f"demo|cycle|{cycle_no}|{phase}")
 
     def _advance_bg_loop(self, store: Store, now: datetime) -> None:
@@ -557,12 +566,12 @@ class DemoScenario:
         apply_state_change(
             store, provider=_CLAUDE, opaque_id=opaque, source_id=source,
             new_state="working" if phase == "working" else "idle", ts=now,
-            project=LOOP_PROJECT, model=_CLAUDE_MODEL, pending_tools=[],
+            project=self._project(LOOP_PROJECT), model=_CLAUDE_MODEL, pending_tools=[],
             dedup_suffix=f"loop-{cycle_no}",
         )
         fields: dict[str, Any] = {
             "last_activity_at": now_s,
-            "cwd": "C:\\demo\\" + LOOP_PROJECT,
+            "cwd": "C:\\demo\\" + self._project(LOOP_PROJECT),
         }
         if first:
             fields["started_at"] = rfc3339(cycle_start)
@@ -576,7 +585,7 @@ class DemoScenario:
         self._loop_state = (cycle_no, phase)
         if phase != "idle":
             self._add_usage(store, provider=_CLAUDE, opaque=opaque,
-                            source=source, project=LOOP_PROJECT,
+                            source=source, project=self._project(LOOP_PROJECT),
                             model=_CLAUDE_MODEL, ts=now,
                             dedup_key=f"demo|loop|{cycle_no}|{phase}")
 
