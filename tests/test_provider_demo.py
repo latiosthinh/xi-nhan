@@ -146,7 +146,7 @@ class TestLimits(DemoDeskCase):
                          {"five_hour", "weekly", "model_weekly"})
         self.assertEqual(by_kind["five_hour"]["label"], "5-hour")
         self.assertEqual(by_kind["weekly"]["label"], "Weekly")
-        self.assertEqual(by_kind["model_weekly"]["label"], "Opus")
+        self.assertEqual(by_kind["model_weekly"]["label"], "Fable")
         self.assertEqual(by_kind["five_hour"]["usedPercent"], 28.0)
         self.assertEqual(by_kind["weekly"]["usedPercent"], 62.0)
         self.assertEqual(by_kind["model_weekly"]["usedPercent"], 9.0)

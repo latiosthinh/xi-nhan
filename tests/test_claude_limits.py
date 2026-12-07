@@ -88,8 +88,38 @@ class TestParse(unittest.TestCase):
     def test_opus_and_other_kinds_dropped(self) -> None:
         parsed = parse_limits_file(limits_doc(
             five(), {"kind": "seven_day_opus", "percentUsed": 90},
+            {"kind": "seven_day_sonnet", "percentUsed": 40},
             {"kind": "spend_limit", "percentUsed": 50}))
         self.assertEqual([w["kind"] for w in parsed["windows"]], ["five_hour"])
+
+    def test_fable_window_maps_to_model_weekly_fable(self) -> None:
+        parsed = parse_limits_file(limits_doc(
+            five(), seven(), {"kind": "seven_day_fable", "percentUsed": 31}))
+        kinds = [(w["kind"], w["label"], w["usedPercent"]) for w in parsed["windows"]]
+        self.assertEqual(kinds, [
+            ("five_hour", "5h", 34.0),
+            ("weekly", "7d", 12.0),
+            ("model_weekly", "Fable", 31.0),
+        ])
+
+    def test_fable_kind_match_is_case_insensitive(self) -> None:
+        parsed = parse_limits_file(limits_doc({"kind": "Seven_Day_FABLE", "percentUsed": 5}))
+        self.assertEqual([w["kind"] for w in parsed["windows"]], ["model_weekly"])
+
+    def test_model_field_containing_fable_maps_to_model_weekly(self) -> None:
+        parsed = parse_limits_file(limits_doc(
+            {"kind": "seven_day_model", "percentUsed": 22, "model": "claude-fable-1"},
+            {"kind": "seven_day_model", "percentUsed": 23, "modelName": "Fable"}))
+        self.assertEqual(
+            [(w["kind"], w["label"]) for w in parsed["windows"]],
+            [("model_weekly", "Fable")],
+        )
+        self.assertEqual(parsed["windows"][0]["usedPercent"], 22.0)
+
+    def test_model_field_without_fable_is_dropped(self) -> None:
+        parsed = parse_limits_file(limits_doc(
+            {"kind": "seven_day_model", "percentUsed": 90, "model": "claude-opus-4"}))
+        self.assertEqual(parsed["windows"], [])
 
     def test_percent_clamped(self) -> None:
         parsed = parse_limits_file(limits_doc(five(150)))

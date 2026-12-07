@@ -6,10 +6,15 @@ no account data of any kind.
 
 File schema:
   {"schema":1,"observedAt":ISO,"plan":str?,
-   "windows":[{"kind":"five_hour"|"seven_day"|...,"percentUsed":number,"resetsAt":ISO?}]}
+   "windows":[{"kind":"five_hour"|"seven_day"|...,"percentUsed":number,
+               "resetsAt":ISO?,"model":str?}]}
 
-`five_hour` -> 5h bar window, `seven_day` -> weekly. Every other kind (the
-per-model Opus window, gateway spend limits) is dropped.
+`five_hour` -> 5h bar window, `seven_day` -> weekly. A per-model weekly window
+is mapped only when its model is Fable (Fable has its own weekly pool): a kind
+whose name contains "fable" (for example `seven_day_fable`), or a window whose
+`model` / `modelName` field contains "fable", becomes wire kind
+`model_weekly` with label "Fable". Every other per-model window (Opus, Sonnet,
+...) and gateway spend limits are dropped, because Opus shares the main pool.
 """
 
 from __future__ import annotations
@@ -34,6 +39,21 @@ _KIND_MAP = {
     "five_hour": ("five_hour", "5h"),
     "seven_day": ("weekly", "7d"),
 }
+# Fable is the only per-model weekly pool the reader keeps.
+_FABLE_WIRE = ("model_weekly", "Fable")
+_FABLE = "fable"
+
+
+def _is_fable(item: dict) -> bool:
+    """True when a source window belongs to the Fable model."""
+    kind = item.get("kind")
+    if isinstance(kind, str) and _FABLE in kind.lower():
+        return True
+    for key in ("model", "modelName"):
+        value = item.get(key)
+        if isinstance(value, str) and _FABLE in value.lower():
+            return True
+    return False
 
 
 def _clamp_percent(value: float) -> float:
@@ -85,7 +105,7 @@ def parse_limits_file(raw: str) -> dict | None:
     for item in raw_windows:
         if not isinstance(item, dict):
             continue
-        mapped = _KIND_MAP.get(item.get("kind"))
+        mapped = _FABLE_WIRE if _is_fable(item) else _KIND_MAP.get(item.get("kind"))
         percent = item.get("percentUsed")
         if mapped is None or mapped[0] in seen:
             continue

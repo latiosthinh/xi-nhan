@@ -315,7 +315,7 @@ class DemoScenario:
                  "label": "Weekly"},
                 {"kind": "model_weekly", "usedPercent": 9.0,
                  "resetsAt": rfc3339(now + timedelta(days=4)),
-                 "label": "Opus"},
+                 "label": "Fable"},
             ],
             "observedAt": fresh_at,
             "planLabel": _CLAUDE_PLAN_LABEL,

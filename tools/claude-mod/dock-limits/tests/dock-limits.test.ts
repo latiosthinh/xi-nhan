@@ -172,6 +172,15 @@ test('buildDoc: resetsAt is optional', () => {
   expect(doc.windows[0]).toEqual({ kind: 'five_hour', percentUsed: 1 })
 })
 
+test('buildDoc: a Fable window passes through unchanged, model fields included', () => {
+  const fable = [
+    { kind: 'seven_day_fable', percentUsed: 31, resetsAt: '2026-12-08T00:00:00.000Z' },
+    { kind: 'seven_day_model', percentUsed: 22, model: 'claude-fable-1', modelName: 'Fable' },
+  ]
+  const doc = JSON.parse(buildDoc(fable, 1_764_000_000_000) as string)
+  expect(doc.windows).toEqual(fable)
+})
+
 test('paths: same folder for temp and target', () => {
   expect(joinPath('C:\\Users\\x\\AppData\\Local\\', 'a')).toBe('C:\\Users\\x\\AppData\\Local\\a')
   // R10: the name carries pid + a random part, so two sessions in the same

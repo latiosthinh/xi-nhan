@@ -449,7 +449,7 @@ class TestLimitsWire(ClaudeCase):
         self.assertAlmostEqual(w["elapsedPercent"], 50.0, places=6)
 
     def test_unknown_reset_stays_null(self) -> None:
-        self.seed_window("model_weekly", 34.5, None, "Opus weekly")
+        self.seed_window("model_weekly", 34.5, None, "Fable weekly")
         w = self.snapshot()["limits"][0]
         self.assertIsNone(w["windowSeconds"])
         self.assertIsNone(w["elapsedPercent"])

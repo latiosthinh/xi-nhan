@@ -120,10 +120,10 @@ const val RESET_NOTE = "reset"
 fun limitLabel(kind: LimitKind): String = when (kind) {
     LimitKind.FIVE_HOUR -> "5h"
     LimitKind.WEEKLY -> "Week"
-    LimitKind.MODEL_WEEKLY -> "Week" // unreachable: displayLimits() drops Opus windows
+    LimitKind.MODEL_WEEKLY -> "Week" // unreachable: displayLimits() drops model_weekly windows
 }
 
-/** G21 choke point: Opus (model_weekly) windows are no longer rendered anywhere. */
+/** G21 choke point: model_weekly (per-model, Fable) windows are not rendered in the bar. */
 fun displayLimits(limits: List<LimitWindow>): List<LimitWindow> =
     limits.filter { it.kind != LimitKind.MODEL_WEEKLY }
 

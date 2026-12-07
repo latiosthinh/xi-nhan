@@ -242,7 +242,7 @@ class LimitsPageTest {
 
     @Test
     fun limitTitleFallsBackToKindLabel() {
-        assertEquals("Opus", limitTitle(lim("Opus", 9.0)))
+        assertEquals("Fable", limitTitle(lim("Fable", 9.0)))
         assertEquals("5-hour", limitTitle(lim("5-hour", 34.0)))
         // blank wire label falls back to the G21 kind label
         assertEquals("5h", limitTitle(lim("  ", 34.0, kind = LimitKind.FIVE_HOUR)))

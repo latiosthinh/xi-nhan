@@ -56,7 +56,7 @@ class SnapshotParseTest {
         assertEquals("Max", p.planLabel)
         assertEquals(11, p.sessionTotal)
         assertEquals(2, p.sources.size)
-        // round-2 fixture carries 4 limits (incl. Opus weekly with unknown window)
+        // round-2 fixture carries 4 limits (incl. Fable weekly with unknown window)
         assertEquals(4, p.limits.size)
         assertEquals(4, p.sessions.size)
         assertEquals(3, p.todayByModel.size)
@@ -148,7 +148,7 @@ class SnapshotParseTest {
         assertEquals("Sonnet weekly", limits[2].label)
         // 4th window: unknown window shape stays null
         assertEquals(LimitKind.MODEL_WEEKLY, limits[3].kind)
-        assertEquals("Opus weekly", limits[3].label)
+        assertEquals("Fable weekly", limits[3].label)
         assertNull(limits[3].resetsAt)
         assertNull(limits[3].windowSeconds)
         assertNull(limits[3].elapsedPercent)

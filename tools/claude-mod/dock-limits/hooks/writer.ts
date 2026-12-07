@@ -7,7 +7,7 @@ export const FILE = 'claude-limits.json'
 export type LimitsDoc = {
   schema: 1
   observedAt: string
-  windows: { kind: string; percentUsed: number; resetsAt?: string }[]
+  windows: { kind: string; percentUsed: number; resetsAt?: string; model?: string; modelName?: string }[]
 }
 
 /**
@@ -23,6 +23,11 @@ export function buildDoc(limits: readonly SessionRateLimit[], nowMs: number): st
     if (!Number.isFinite(w.percentUsed)) continue
     const out: LimitsDoc['windows'][number] = { kind: w.kind, percentUsed: w.percentUsed }
     if (typeof w.resetsAt === 'string' && w.resetsAt !== '') out.resetsAt = w.resetsAt
+    // Per-model windows (Fable) keep their model fields unchanged: the agent
+    // maps only Fable and needs the name to tell it apart.
+    const named = w as { model?: unknown; modelName?: unknown }
+    if (typeof named.model === 'string' && named.model !== '') out.model = named.model
+    if (typeof named.modelName === 'string' && named.modelName !== '') out.modelName = named.modelName
     windows.push(out)
   }
   if (windows.length === 0) return undefined

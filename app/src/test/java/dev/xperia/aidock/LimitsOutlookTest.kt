@@ -73,7 +73,7 @@ class LimitsOutlookTest {
             listOf(
                 lim("5-hour", 34.0, resetsAt = iso(2 * 3600_000L + 14 * 60_000L)),
                 lim("Weekly", 52.0, resetsAt = iso(3 * 86400_000L + 4 * 3600_000L), kind = LimitKind.WEEKLY),
-                lim("Opus", 9.0, kind = LimitKind.MODEL_WEEKLY),
+                lim("Fable", 9.0, kind = LimitKind.MODEL_WEEKLY),
             ),
             nowMs,
         )
@@ -122,14 +122,14 @@ class LimitsOutlookTest {
         val limits = listOf(
             lim("5-hour", 34.0, iso(3600_000L)),
             lim("Weekly", 52.0, iso(3600_000L), kind = LimitKind.WEEKLY),
-            lim("Opus", 9.0, kind = LimitKind.MODEL_WEEKLY),
+            lim("Fable", 9.0, kind = LimitKind.MODEL_WEEKLY),
         )
-        // one choke point drops Opus for both the bar and the view table
+        // one choke point drops Fable for both the bar and the view table
         assertEquals(2, displayLimits(limits).size)
         assertEquals(listOf("5h", "Week"), displayLimits(limits).map { limitLabel(it.kind) })
         val g = barGroup("Claude", limits, nowMs)
         assertEquals(listOf("5h", "Week"), g.items.map { it.key })
-        assertFalse(barLineText(listOf(g)).contains("Opus"))
+        assertFalse(barLineText(listOf(g)).contains("Fable"))
         assertEquals(2, displayLimits(limits).map { limitsRow(it, nowMs, zone) }.size)
     }
 
