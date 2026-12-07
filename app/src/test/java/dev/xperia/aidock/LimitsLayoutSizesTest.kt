@@ -18,8 +18,6 @@ import dev.xperia.aidock.ui.METER_BOTTOM_TRIM_DP
 import dev.xperia.aidock.ui.METER_TOP_DP
 import dev.xperia.aidock.ui.METER_TRACK_DP
 import dev.xperia.aidock.ui.METER_TRACK_TOP_DP
-import dev.xperia.aidock.ui.PACE_TICK_H_DP
-import dev.xperia.aidock.ui.PACE_TICK_W_DP
 import dev.xperia.aidock.ui.PCT_COL_DP
 import dev.xperia.aidock.ui.PCT_SIGN_DP
 import dev.xperia.aidock.ui.PCT_TEXT_GAP_DP
@@ -65,8 +63,6 @@ class LimitsLayoutSizesTest {
         assertPx("AVG_LINE_DP", AVG_LINE_DP, 24)
         assertPx("CHART_LABEL_DP", CHART_LABEL_DP, 20)
         assertPx("METER_TRACK_DP", METER_TRACK_DP, 18)
-        assertPx("PACE_TICK_W_DP", PACE_TICK_W_DP, 9)
-        assertPx("PACE_TICK_H_DP", PACE_TICK_H_DP, 27)
         assertPx("END_DOT_DP", END_DOT_DP, 42)
         assertPx("SLIDE_PAD_H_DP", SLIDE_PAD_H_DP, 16)
         assertPx("SLIDE_PAD_TOP_DP", SLIDE_PAD_TOP_DP, 36)
@@ -103,7 +99,7 @@ class LimitsLayoutSizesTest {
             72,
             px(meterTopMargin + METER_HEIGHT_DP + 2 * METER_GLOW_PAD_DP + meterBottomMargin),
         )
-        // name-line box bottom -> TRACK top = 20 + 10 (room for the 27 px tick).
+        // name-line box bottom -> TRACK top = 20 + 10 (the layout keeps this gap).
         assertEquals(
             "name-line -> track top must be 30px",
             30,

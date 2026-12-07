@@ -15,13 +15,14 @@ import kotlin.math.floor
 
 /**
  * One limit meter (limits-proto `.track`): an 18 px track with quarter marks at
- * 25/50/75%, a gradient used fill with glow, a faint projected segment ending
- * in a hollow dot, and a short even-pace tick above the line. Pure row maths
+ * 25/50/75%, a gradient used fill with glow, and a faint projected segment
+ * ending in a hollow dot. The even-pace percent is shown in the caption, not
+ * drawn on the meter. Pure row maths
  * lives in LimitsView.kt (JVM-tested); this view only draws what it is told.
  * B2: fixed canvas height — WRAP_CONTENT measured 0 and nothing rendered.
  * D3: track top sits at METER_TRACK_TOP_DP from the content top (10 px, the
- * bar centred 19 px down); the 27 px pace tick and the 42 px end dot draw
- * in the glow pad, so nothing clips. G1: the canvas is the content plus
+ * bar centred 19 px down); the 42 px end dot draws in the glow pad, so
+ * nothing clips. G1: the canvas is the content plus
  * METER_GLOW_PAD_DP of glow room on each side — the used-fill glow is clipped
  * to this view and needs that room to fade out without a cut-off edge.
  *
@@ -50,13 +51,6 @@ class MeterView @JvmOverloads constructor(
             applyDrawState()
         }
 
-    /** 0..100 even-pace (elapsed) percent; null draws no tick. */
-    var pacePercent: Float? = null
-        set(value) {
-            field = value?.coerceIn(0f, 100f)
-            applyDrawState()
-        }
-
     /** Level colour of the used fill: green/amber/red. */
     var levelColor: Int = Theme.GREEN
         set(value) {
@@ -72,13 +66,12 @@ class MeterView @JvmOverloads constructor(
         }
 
     /** Normalised drawn state; real changes invalidate exactly once. */
-    private val gate = DrawGate(meterDrawState(0f, null, null, Theme.GREEN, false))
+    private val gate = DrawGate(meterDrawState(0f, null, Theme.GREEN, false))
 
     private fun applyDrawState() {
         val next = meterDrawState(
             usedPercent,
             projectedPercent,
-            pacePercent,
             levelColor,
             projectedHitsLimit,
         )
@@ -91,7 +84,6 @@ class MeterView @JvmOverloads constructor(
     private val projPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val endFillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val endStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-    private val tickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
     private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rect = RectF()
 
@@ -118,7 +110,7 @@ class MeterView @JvmOverloads constructor(
         val inset = px(END_OUTER_DP)
         val usable = width - 2 * inset
         if (usable <= 0f) return
-        // D3: known offset from the content top (tick overhang above the track),
+        // D3: known offset from the content top (the track sits 10 px down),
         // G1: plus the glow room above it.
         val top = px(METER_TRACK_TOP_DP + METER_GLOW_PAD_DP)
         val bottom = top + trackH
@@ -182,15 +174,6 @@ class MeterView @JvmOverloads constructor(
             endStrokePaint.color = projColor
             endStrokePaint.strokeWidth = px(END_RING_DP)
             canvas.drawCircle(endX, cy, r, endStrokePaint)
-        }
-
-        val pace = pacePercent
-        if (pace != null) {
-            val x = inset + usable * pace / 100f
-            tickPaint.color = Theme.TEXT2
-            tickPaint.strokeWidth = px(PACE_TICK_W_DP)
-            val gap = px(TICK_GAP_DP)
-            canvas.drawLine(x, top - gap - px(PACE_TICK_H_DP), x, top - gap, tickPaint)
         }
     }
 
@@ -297,7 +280,6 @@ class MeterView @JvmOverloads constructor(
 data class MeterDrawState(
     val usedPercent: Float,
     val projectedPercent: Float?,
-    val pacePercent: Float?,
     val levelColor: Int,
     val projectedHitsLimit: Boolean,
 )
@@ -306,13 +288,11 @@ data class MeterDrawState(
 fun meterDrawState(
     usedPercent: Float,
     projectedPercent: Float?,
-    pacePercent: Float?,
     levelColor: Int,
     projectedHitsLimit: Boolean,
 ): MeterDrawState = MeterDrawState(
     usedPercent.coerceIn(0f, 100f),
     projectedPercent?.coerceIn(0f, 100f),
-    pacePercent?.coerceIn(0f, 100f),
     levelColor,
     projectedHitsLimit,
 )

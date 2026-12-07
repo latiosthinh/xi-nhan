@@ -38,7 +38,6 @@ class MeterViewUpdateTest {
     private fun drawState(r: MeterRow): MeterDrawState = meterDrawState(
         r.usedPercent.toFloat(),
         r.projectedPercent?.toFloat(),
-        r.pacePercent?.toFloat(),
         r.levelColor,
         r.hitsLimit,
     )
@@ -47,7 +46,7 @@ class MeterViewUpdateTest {
 
     @Test
     fun identicalUpdateDoesNotInvalidate() {
-        val s = meterDrawState(42f, 100f, 30f, Theme.GREEN, true)
+        val s = meterDrawState(42f, 100f, Theme.GREEN, true)
         val gate = DrawGate(s)
         assertFalse(gate.update(s))
         assertEquals(0, gate.invalidations)
@@ -55,7 +54,7 @@ class MeterViewUpdateTest {
         // On a cold gate the first update costs one; the repeat costs zero.
         val fresh = DrawGate<MeterDrawState>()
         fresh.update(s)
-        fresh.update(meterDrawState(42f, 100f, 30f, Theme.GREEN, true))
+        fresh.update(meterDrawState(42f, 100f, Theme.GREEN, true))
         assertEquals(1, fresh.invalidations)
     }
 
@@ -83,11 +82,11 @@ class MeterViewUpdateTest {
 
     @Test
     fun realChangeInvalidatesExactlyOnce() {
-        val gate = DrawGate(meterDrawState(42f, 100f, 30f, Theme.GREEN, true))
-        assertTrue(gate.update(meterDrawState(43f, 100f, 30f, Theme.GREEN, true)))
+        val gate = DrawGate(meterDrawState(42f, 100f, Theme.GREEN, true))
+        assertTrue(gate.update(meterDrawState(43f, 100f, Theme.GREEN, true)))
         assertEquals(1, gate.invalidations)
         // The identical follow-up stays silent.
-        assertFalse(gate.update(meterDrawState(43f, 100f, 30f, Theme.GREEN, true)))
+        assertFalse(gate.update(meterDrawState(43f, 100f, Theme.GREEN, true)))
         assertEquals(1, gate.invalidations)
     }
 
@@ -96,12 +95,12 @@ class MeterViewUpdateTest {
     @Test
     fun outOfRangeValuesNormaliseToTheSameDrawnState() {
         assertEquals(
-            meterDrawState(100f, 100f, 100f, Theme.GREEN, false),
-            meterDrawState(150f, 250f, 120f, Theme.GREEN, false),
+            meterDrawState(100f, 100f, Theme.GREEN, false),
+            meterDrawState(150f, 250f, Theme.GREEN, false),
         )
         assertEquals(
-            meterDrawState(0f, null, null, Theme.GREEN, false),
-            meterDrawState(-5f, null, null, Theme.GREEN, false),
+            meterDrawState(0f, null, Theme.GREEN, false),
+            meterDrawState(-5f, null, Theme.GREEN, false),
         )
     }
 

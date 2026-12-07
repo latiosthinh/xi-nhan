@@ -137,9 +137,6 @@ val SPEND_LABEL_DP = 24f / 3f       // spend labels            24 px
 val AVG_LINE_DP = 24f / 3f          // avg line                24 px
 val CHART_LABEL_DP = 20f / 3f       // chart labels            20 px
 val METER_TRACK_DP = 18f / 3f       // meter line height       18 px (1.5x: was 12)
-val PACE_TICK_W_DP = 9f / 3f        // pace tick width          9 px (1.5x: was 6)
-val PACE_TICK_H_DP = 27f / 3f       // pace tick height        27 px (1.5x: was 18)
-val TICK_GAP_DP = 4f / 3f           // pace tick above track    4 px
 val END_DOT_DP = 42f / 3f           // end dot diameter        42 px (1.5x: was 28)
 val END_RING_DP = 9f / 3f           // end dot ring width       9 px (1.5x: was 6)
 // Outer radius of the end dot (dot + half ring): the track is inset by this so
@@ -153,21 +150,20 @@ val PCT_COL_DP = 208f / 3f          // big-number column       208 px
 // Extra prototype geometry (CSS px x 2 = device px).
 val PCT_TEXT_GAP_DP = 36f / 3f      // pct column to text (18 CSS)
 // D3 meter canvas: the bar is centred 19 px below the content top, so the
-// 18 px track starts at 10 px. The content box is 28 px. The 27 px pace tick
-// (plus its 4 px gap and round cap) and the 42 px end dot draw in the pad.
-// The top margin (20 px) and caption margin (12 px) open the space the tick
-// and end dot need, so neither touches the name line or the caption.
+// 18 px track starts at 10 px. The content box is 28 px. The 42 px end dot
+// draws in the pad. The top margin (20 px) and caption margin (12 px) keep the
+// name line, bar and caption where they were (no pace tick is drawn).
 val METER_BAR_CENTRE_DP = 19f / 3f
 val METER_TRACK_TOP_DP = METER_BAR_CENTRE_DP - METER_TRACK_DP / 2f // 10 px
 val METER_BOTTOM_OVER_DP = 6f / 3f  // quarter-mark overhang below track  6 px
 val METER_HEIGHT_DP = 28f / 3f      // layout content box, fixed: 28 px
 // G1: glow drawing room — the used-fill shadow is clipped to the MeterView
 // canvas (software layer), so the canvas is grown by this pad on each side and
-// the bar block (tick + track + overhang) stays at its exact layout position.
+// the bar block (track + overhang) stays at its exact layout position.
 // 72 px (24 dp) matches the 24 dp glow: the fade is ~2 sigma by the view edge.
 val METER_GLOW_PAD_DP = 72f / 3f   // glow room, each side        72 px
-// Gaps (device px): name-line box bottom -> content top = 20 (the tick needs
-// room above the track); content bottom -> caption box top = 12.
+// Gaps (device px): name-line box bottom -> content top = 20 (kept so the bar
+// does not move); content bottom -> caption box top = 12.
 val METER_TOP_DP = 20f / 3f         // meter top margin: 20 px
 val CAPTION_TOP_DP = 12f / 3f       // caption top margin: 12 px
 // The caption sits 18 px lower than before, and the meter block below the name
@@ -410,7 +406,6 @@ data class MeterFields(
     val resetsText: String,
     val usedPercent: Float,
     val projectedPercent: Float?,
-    val pacePercent: Float?,
     val hitsLimit: Boolean,
     val capLeft: String,
     val capRight: String,
@@ -427,7 +422,6 @@ fun meterFields(r: MeterRow): MeterFields = MeterFields(
     resetsText = r.resetsText,
     usedPercent = r.usedPercent.toFloat(),
     projectedPercent = r.projectedPercent?.toFloat(),
-    pacePercent = r.pacePercent?.toFloat(),
     hitsLimit = r.hitsLimit,
     capLeft = r.captionLeft,
     capRight = r.captionRight,
@@ -444,7 +438,6 @@ enum class MeterWrite {
     RESETS_TEXT,
     USED_PERCENT,
     PROJECTED,
-    PACE,
     HITS_LIMIT,
     CAP_LEFT,
     CAP_RIGHT,
@@ -463,7 +456,6 @@ fun meterWrites(prev: MeterFields?, next: MeterFields): Set<MeterWrite> {
     if (prev.resetsText != next.resetsText) w.add(MeterWrite.RESETS_TEXT)
     if (prev.usedPercent != next.usedPercent) w.add(MeterWrite.USED_PERCENT)
     if (prev.projectedPercent != next.projectedPercent) w.add(MeterWrite.PROJECTED)
-    if (prev.pacePercent != next.pacePercent) w.add(MeterWrite.PACE)
     if (prev.hitsLimit != next.hitsLimit) w.add(MeterWrite.HITS_LIMIT)
     if (prev.capLeft != next.capLeft) w.add(MeterWrite.CAP_LEFT)
     if (prev.capRight != next.capRight) w.add(MeterWrite.CAP_RIGHT)
@@ -777,7 +769,6 @@ class LimitsView @JvmOverloads constructor(
                     MeterWrite.RESETS_TEXT -> Theme.setText(row.resets, next.resetsText)
                     MeterWrite.USED_PERCENT -> row.meter.usedPercent = next.usedPercent
                     MeterWrite.PROJECTED -> row.meter.projectedPercent = next.projectedPercent
-                    MeterWrite.PACE -> row.meter.pacePercent = next.pacePercent
                     MeterWrite.HITS_LIMIT -> row.meter.projectedHitsLimit = next.hitsLimit
                     MeterWrite.CAP_LEFT -> Theme.setText(row.capLeft, next.capLeft)
                     MeterWrite.CAP_RIGHT -> Theme.setText(row.capRight, next.capRight)
@@ -951,7 +942,7 @@ class LimitsView @JvmOverloads constructor(
         val row = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            // The caption and the 27 px pace tick overhang the 110 px block.
+            // The caption and the end dot overhang the 110 px block.
             clipChildren = false
         }
         // Big number + "%" centred vertically on the 3-line block.
