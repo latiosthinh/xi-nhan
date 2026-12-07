@@ -376,11 +376,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--demo", action="store_true",
                         help="run the server with the DemoProvider cycle")
     parser.add_argument("--demo-scene",
-                        choices=("default", "ten", "overflow", "empty"),
+                        choices=("default", "ten", "overflow", "empty", "bigspend"),
                         default=None,
                         help="repeatable demo scenario (implies --demo): "
                              "default coverage set, exactly ten tiles, "
-                             "overcapacity, or empty")
+                             "overcapacity, empty, or bigspend (7-day spend 12,345.67)")
     parser.add_argument("--demo-host", metavar="NAME", default=None,
                         help="demo only: report this host name (a second demo PC "
                              "for the hub check); implies --demo")

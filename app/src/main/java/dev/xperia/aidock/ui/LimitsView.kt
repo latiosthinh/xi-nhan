@@ -894,9 +894,9 @@ class LimitsView @JvmOverloads constructor(
             orientation = VERTICAL
             setPadding(dpf(SPEND_PAD_START_DP), 0, 0, 0)
         }
-        val pair = LinearLayout(context).apply { orientation = HORIZONTAL }
         val todayText = spendValue(Theme.providerAccent(p.id))
         val sevenText = spendValue(Theme.TEXT)
+        val pair = SpendPair(context, listOf(todayText, sevenText), dpf(SPEND_FIGURE_DP).toFloat())
         pair.addView(
             spendCol("Today", todayText),
             LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f),
@@ -1047,6 +1047,9 @@ class LimitsView @JvmOverloads constructor(
         text(SPEND_FIGURE_DP, color, "", Type.w200()).apply {
             includeFontPadding = false
             letterSpacing = Type.LS_FIGURE
+            // Spend figures never wrap; SpendPair shrinks them to fit instead.
+            maxLines = 1
+            isSingleLine = true
         }
 
     /**
@@ -1172,5 +1175,34 @@ class LimitsView @JvmOverloads constructor(
         const val DOT_DP = 16f / 3f          // pager dot (8 CSS = 16 px)
         const val DOT_ACTIVE_W_DP = 44f / 3f // active dot width (22 CSS = 44 px)
         const val TINT_ALPHA = 0x1A // prototype ~10%
+    }
+}
+
+/**
+ * Today | Last 7 days row. Spend figures never wrap: each one shrinks (see
+ * [SpendFit]) to fit its column, and both take the smaller size so their
+ * baselines stay on one line.
+ */
+private class SpendPair(
+    context: Context,
+    private val figures: List<TextView>,
+    private val baseSizePx: Float,
+) : LinearLayout(context) {
+    init {
+        orientation = HORIZONTAL
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        val target = figures.minOf { tv ->
+            val base = Paint(tv.paint).apply { textSize = baseSizePx }
+            val width = base.measureText(tv.text?.toString().orEmpty())
+            val column = (tv.parent as? View)?.measuredWidth ?: tv.measuredWidth
+            SpendFit.fittedSize(baseSizePx, width, column.toFloat())
+        }
+        if (figures.any { abs(it.textSize - target) > 0.5f }) {
+            figures.forEach { it.setTextSize(TypedValue.COMPLEX_UNIT_PX, target) }
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        }
     }
 }

@@ -24,6 +24,7 @@ Scenes (all repeatable):
   ten      - exactly ten animated claude tiles (no "+N more" cell).
   overflow - more sessions than the wire limit: sessionTotal > len(sessions).
   empty    - zero sessions (providers report no_data).
+  bigspend - default, but the Claude 7-day spend is $12,345.67 (wide figures).
 """
 
 from __future__ import annotations
@@ -43,7 +44,7 @@ from agent.providers.claude import ClaudeProvider
 from agent.providers.codex import CodexProvider
 from agent.store import Store, rfc3339
 
-SCENES = ("default", "ten", "overflow", "empty")
+SCENES = ("default", "ten", "overflow", "empty", "bigspend")
 
 CYCLE_SECONDS = 60.0
 CYCLE_WAITING_AT = 20.0
@@ -62,6 +63,8 @@ _CLAUDE_PLAN_LABEL = "Max 5x"
 _CODEX_PLAN_LABEL = "Pro"
 _CLAUDE_WEEK = [1.42, 1.88, 0.96, 2.31, 1.75, 1.29, 2.17]
 _CODEX_WEEK = [0.30, 0.62, 0.0, 1.10, 0.45, 0.71, 0.84]
+# bigspend scene only: 7-day sum 12,345.67 (wide spend figures for layout checks).
+_BIGSPEND_WEEK = [1700.0, 1700.0, 1700.0, 1700.0, 1700.0, 1700.0, 2145.67]
 
 # Invented project names: the only project labels the demo ever emits.
 PROJECTS = ("nebula-api", "pixel-garden", "rust-ledger", "ml-notebooks",
@@ -620,7 +623,8 @@ class DemoClaudeProvider(ClaudeProvider):
                  price_table: dict[str, dict[str, float]],
                  cfg: Any) -> dict[str, Any]:
         snap = super().snapshot(store, now, price_table, cfg)
-        _prototype_totals(snap, _CLAUDE_WEEK)
+        week = _BIGSPEND_WEEK if self.scenario.scene == "bigspend" else _CLAUDE_WEEK
+        _prototype_totals(snap, week)
         return snap
 
 
