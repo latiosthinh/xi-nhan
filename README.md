@@ -148,6 +148,7 @@ real tokens.
 | `lan.certPath` | Pinned self-signed cert for the listeners (`certs/lan.pem`; generated on first LAN start) |
 | `lan.token` | Bearer token the phone sends over LAN (replace the placeholder) |
 | `pairingToken` | Bearer token for the USB/loopback listener (replace the placeholder) |
+| `peers` | Other PCs this agent shows on the dock (optional, see "More than one PC"). Empty = one PC |
 | `providers.claude.enabled` | Read Claude Code sessions |
 | `providers.codex.enabled` | Read Codex sessions |
 | `pollIntervals.claudeLimitsSeconds` | How often to refresh Claude rate limits |
@@ -177,6 +178,52 @@ py -m agent --demo --demo-scene empty     # nothing running
 Demo mode reports a neutral host (`MY-PC`) and demo data only — all the
 screenshots on this page were captured in demo mode. It never touches real
 windows or transcripts.
+
+## More than one PC
+
+The phone pairs with one PC, the **hub**. Each other PC runs the same agent and
+is a **peer**. The hub pulls every peer's sessions over the LAN and shows them
+on the same dock, grouped by PC. Each peer keeps its own `~/.claude` and
+`~/.codex`; nothing is copied between PCs.
+
+1. **Install the agent on each PC** (same install steps as above, with LAN turned on:
+   `lan.enabled: true` and a LAN token).
+2. **On each peer, run `py -m agent peer-info`.** It prints the PC's LAN URL
+   (`https://<LAN IP>:<port>`) and the path of its public certificate. It never
+   prints the token.
+3. **Copy the peer's public certificate file to the hub** (the `certs/lan.pem`
+   path that `peer-info` printed). Put it in the hub's `certs/` folder under a
+   name you choose, for example `certs/peer-laptop.pem`. Copy only the `.pem`
+   certificate. Never copy a `.key` file.
+4. **On the hub, add a `peers` entry** to `config.json`:
+
+   ```json
+   "peers": [
+     {
+       "name": "LAPTOP",
+       "url": "https://<peer LAN IP>:8765",
+       "token": "<the peer's LAN token>",
+       "certPath": "certs/peer-laptop.pem"
+     }
+   ]
+   ```
+
+   `name` is a short label (letters, digits, `-`, `_`, `.`; no `~`). `token` is
+   the peer's LAN token, copied from that PC's config (`lan.token`, or
+   `pairingToken` if `lan.token` is empty). Keep it secret: the agent redacts it
+   in logs and config dumps.
+5. **Restart the hub agent.** The dock shows one project tile per PC for a
+   repo that exists on two PCs, a `on <PC>` caption on each session, and a
+   `2 PCs` label in the panel header. A peer that stops answering for 30 s
+   is dimmed as `1 of 2 PCs online`, and its sessions leave the dock.
+
+Notes:
+
+- The hub reaches a peer only at its configured URL, and trusts only that peer's
+  certificate (the pin). Peers never reach each other, and a hub's view is never
+  sent back as a peer's data.
+- A peer's open and end actions go through the hub. They reach the owning PC only.
+- Without `peers`, the agent behaves exactly as a single PC.
 
 ## Security model
 
