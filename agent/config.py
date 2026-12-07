@@ -213,7 +213,7 @@ def _validate_peer_url(url: Any, where: str) -> None:
              f"{where}.url must be only https://<host>:<port>, no path or credentials")
 
 
-def _validate_peers(peers: Any) -> None:
+def validate_peers(peers: Any) -> None:
     """Hub peer list. Messages name the field, never a token value."""
     _require(isinstance(peers, list), "peers must be a list of peer objects")
     seen: set[str] = set()
@@ -333,7 +333,7 @@ def _validate(data: dict[str, Any]) -> None:
                      f"codex.maxPlausibleTokensPerEvent must be a positive integer, got {v!r}")
 
     if "peers" in data:
-        _validate_peers(data["peers"])
+        validate_peers(data["peers"])
 
     if "timeZone" in data:
         _require(isinstance(data["timeZone"], str), f"timeZone must be a string, got {data['timeZone']!r}")
@@ -394,6 +394,12 @@ class Config:
     def peers(self) -> list[dict[str, Any]]:
         """Validated hub peers (empty list = single PC)."""
         return copy.deepcopy(self._data.get("peers") or [])
+
+    def with_peers(self, peers: list[dict[str, Any]]) -> "Config":
+        """Same config with the peer list replaced (validated; `--peers` file)."""
+        data = self.to_dict()
+        data["peers"] = copy.deepcopy(peers)
+        return Config(data, path=self.path)
 
     @property
     def poll_intervals(self) -> dict[str, int]:
@@ -575,3 +581,21 @@ def load_config(path: str | Path | None = None) -> Config:
     if not isinstance(data, dict):
         raise ConfigError(f"config root in {cfg_path} must be a JSON object, got {type(data).__name__}")
     return Config(data, path=cfg_path)
+
+
+def load_peers_file(path: str | Path) -> list[dict[str, Any]]:
+    """Peers from a JSON file (a list in the same shape as config `peers`).
+
+    Validated like config peers; errors name the field, never a token.
+    """
+    p = Path(path)
+    try:
+        text = p.read_text(encoding="utf-8-sig")
+    except OSError:
+        raise ConfigError(f"cannot read peers file {p}") from None
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ConfigError(f"invalid JSON in peers file {p}: {exc}") from None
+    validate_peers(data)
+    return copy.deepcopy(data)

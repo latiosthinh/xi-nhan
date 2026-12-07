@@ -217,6 +217,12 @@ on the same dock, grouped by PC. Each peer keeps its own `~/.claude` and
    `2 PCs` label in the panel header. A peer that stops answering for 30 s
    is dimmed as `1 of 2 PCs online`, and its sessions leave the dock.
 
+You can keep the peer list in its own file instead of `config.json`:
+`py -m agent --peers <path-to-peers.json>` (run it as the hub; the file holds a
+JSON list in the same shape as the `peers` value above). It is validated and
+its tokens are redacted the same way, and it replaces the config's `peers` when
+given. Keep that file out of git, since it holds the peer tokens.
+
 Notes:
 
 - The hub reaches a peer only at its configured URL, and trusts only that peer's

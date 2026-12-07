@@ -16,7 +16,7 @@ from http.client import HTTPException, HTTPSConnection
 from pathlib import Path
 from typing import Any
 
-from agent.config import REPO_ROOT, Config, load_config
+from agent.config import REPO_ROOT, Config, ConfigError, load_config, load_peers_file
 from agent.server import (
     EXAMPLE_PAIRING_TOKEN,
     AgentCore,
@@ -388,6 +388,9 @@ def main(argv: list[str] | None = None) -> int:
                         help="config JSON path (default: config.json / example)")
     parser.add_argument("--port", type=int, default=None,
                         help="listen port (default: config port)")
+    parser.add_argument("--peers", metavar="PATH", default=None,
+                        help="hub peers from a JSON file (same shape as config "
+                             "`peers`); replaces the config's peers when given")
     parser.add_argument("command", nargs="?", choices=("peer-info",), default=None,
                         help="peer-info: print this PC's LAN URL and cert path for a hub")
     args = parser.parse_args(argv)
@@ -405,6 +408,12 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:
         print(f"config error: {exc}", file=sys.stderr)
         return 1
+    if args.peers is not None:
+        try:
+            cfg = cfg.with_peers(load_peers_file(args.peers))
+        except ConfigError as exc:
+            print(f"peers error: {exc}", file=sys.stderr)
+            return 1
     if args.command == "peer-info":
         return cmd_peer_info(cfg)
     port = int(args.port) if args.port else cfg.port

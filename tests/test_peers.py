@@ -397,5 +397,60 @@ class PeerInfoTest(unittest.TestCase):
             self.assertNotIn(secret_lan, text)
 
 
+
+class PeersFileTest(unittest.TestCase):
+    """`--peers <file>`: same shape and checks as config peers, replaces them."""
+
+    ENTRY = {"name": "LAPTOP", "url": "https://127.0.0.1:8766", "token": PEER_TOKEN,
+             "certPath": "certs/peer-laptop.pem"}
+
+    def _write(self, tmp: str, data: Any, name: str = "peers.json") -> Path:
+        path = Path(tmp) / name
+        path.write_text(json.dumps(data), encoding="utf-8")
+        return path
+
+    def test_file_loads_validated_list_and_config_is_replaced(self) -> None:
+        from agent.config import load_peers_file
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._write(tmp, [dict(self.ENTRY)])
+            peers = load_peers_file(path)
+            self.assertEqual(peers[0]["name"], "LAPTOP")
+            cfg = make_config(peers=[{**self.ENTRY, "name": "OLD"}]).with_peers(peers)
+            self.assertEqual([p["name"] for p in cfg.peers], ["LAPTOP"])
+            self.assertNotIn(PEER_TOKEN, repr(cfg))
+
+    def test_bad_file_rejected_without_echoing_token(self) -> None:
+        from agent.config import load_peers_file
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._write(tmp, [{**self.ENTRY, "url": "http://127.0.0.1:8766"}])
+            with self.assertRaises(ConfigError) as ctx:
+                load_peers_file(path)
+            self.assertNotIn(PEER_TOKEN, str(ctx.exception))
+            with self.assertRaises(ConfigError):
+                load_peers_file(Path(tmp) / "missing.json")
+            broken = Path(tmp) / "broken.json"
+            broken.write_text("[{", encoding="utf-8")
+            with self.assertRaises(ConfigError):
+                load_peers_file(broken)
+
+    def test_cli_peers_file_replaces_config_and_never_prints_token(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "config.json"
+            cfg_path.write_text(json.dumps({"pairingToken": "pairing-x-0123456789abcdefghijklmnop"}),
+                                encoding="utf-8")
+            good = self._write(tmp, [dict(self.ENTRY)])
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = cli.main(["--config", str(cfg_path), "--peers", str(good), "peer-info"])
+            self.assertEqual(code, 0)
+            self.assertNotIn(PEER_TOKEN, out.getvalue())
+            bad = self._write(tmp, [{**self.ENTRY, "name": "A~B"}], name="bad.json")
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+                code = cli.main(["--config", str(cfg_path), "--peers", str(bad), "peer-info"])
+            self.assertEqual(code, 1)
+            self.assertIn("peers error", err.getvalue())
+            self.assertNotIn(PEER_TOKEN, err.getvalue())
+
 if __name__ == "__main__":
     unittest.main()
