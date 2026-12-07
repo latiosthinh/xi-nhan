@@ -809,8 +809,8 @@ object SessionPresentation {
                     backLabel = "Back to ${g.label}",
                     pinLabel = if (isPinned) "Unpin" else "Pin",
                     pinFilled = !isPinned,
-                    showLabel = "Show ${g.name} on PC",
-                    sessionsLabel = "Show the sessions of ${g.name}",
+                    showLabel = "Show ${g.label} on PC",
+                    sessionsLabel = "Show the sessions of ${g.label}",
                 )
             } else {
                 null

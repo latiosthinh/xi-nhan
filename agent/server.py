@@ -26,7 +26,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from agent.config import REPO_ROOT, Config
 from agent.providers.base import (
@@ -838,7 +838,7 @@ def make_handler(core: AgentCore, hub: EventHub, *, token: str,
         # -- routes -------------------------------------------------------
         def do_GET(self) -> None:  # noqa: N802
             parsed = urlparse(self.path)
-            path = parsed.path
+            path = unquote(parsed.path)  # clients may percent-encode "~" in p~ ids
             if not self._require_auth():
                 return
             if path == "/v1/snapshot":
@@ -855,7 +855,7 @@ def make_handler(core: AgentCore, hub: EventHub, *, token: str,
                 self._send_json(404, {"error": "not_found"})
 
         def do_POST(self) -> None:  # noqa: N802
-            path = urlparse(self.path).path
+            path = unquote(urlparse(self.path).path)
             if path == "/v1/hooks/claude" and not lan_only:
                 # Loopback check before auth so non-loopback cannot probe tokens.
                 remote = self.client_address[0] if self.client_address else ""

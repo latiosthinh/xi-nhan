@@ -191,6 +191,14 @@ class MergedViewTest(HubCase):
         self.assertIs(body.get("ended"), True)
         self.assertIn("project", body)
 
+    def test_percent_encoded_peer_id_is_routed(self) -> None:
+        # The app percent-encodes "~" as %7E in the path; it must still route.
+        snap = self.wait_for_host("LAPTOP", online=True)
+        sid = self.peer_session_ids(snap)[0]
+        encoded = sid.replace("~", "%7E")
+        status, body = call(f"{self.hub_url}/v1/sessions/{encoded}/open", token=HUB_TOKEN, method="POST")
+        self.assertEqual((status, body), (200, {"demo": True, "focused": False}))
+
     def test_unknown_peer_gets_session_gone_shape(self) -> None:
         status, body = call(f"{self.hub_url}/v1/sessions/p~nobody~s-aaaaaaaa/open",
                             token=HUB_TOKEN, method="POST")

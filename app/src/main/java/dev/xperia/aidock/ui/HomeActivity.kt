@@ -345,6 +345,8 @@ class HomeActivity : Activity(), ApiClient.Listener {
     private lateinit var linkDot: View
     private lateinit var linkDotFill: GradientDrawable
     private lateinit var hostText: TextView
+    /** Multi-PC strip label ("2 PCs" / "1 of 2 PCs online"); GONE on one PC. */
+    private lateinit var pcsText: TextView
     private lateinit var linkText: TextView
     private lateinit var linkIcon: ImageView
     private lateinit var statusText: TextView
@@ -414,6 +416,19 @@ class HomeActivity : Activity(), ApiClient.Listener {
     /** G8 End target: the selected session (project level has no End). */
     private var boundEndTarget: Session? = null
     private var boundHostName: String? = null
+
+    /** Strip label for a multi-PC view: "N PCs", or "M of N PCs online" when one is offline. */
+    private fun bindPcCount(hosts: List<HostInfo>?) {
+        val all = hosts.orEmpty()
+        if (all.size < 2) {
+            pcsText.visibility = View.GONE
+            return
+        }
+        val online = all.count { it.online }
+        Theme.setText(pcsText, if (online == all.size) "${all.size} PCs" else "$online of ${all.size} PCs online")
+        pcsText.setTextColor(if (online == all.size) Theme.TEXT2 else Theme.TEXT3)
+        pcsText.visibility = View.VISIBLE
+    }
 
     /**
      * Multi-PC header: "on <HOST>" for the open project's PC and a "N PCs"
@@ -613,6 +628,14 @@ class HomeActivity : Activity(), ApiClient.Listener {
             fontFeatureSettings = "tnum"
         }
         strip.addView(hostText, itemParams(dp(6)))
+        pcsText = TextView(this).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11f)
+            setTextColor(Theme.TEXT3)
+            maxLines = 1
+            fontFeatureSettings = "tnum"
+            visibility = View.GONE
+        }
+        strip.addView(pcsText, itemParams(dp(6)))
 
         linkText = TextView(this).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11f)
@@ -1326,6 +1349,7 @@ class HomeActivity : Activity(), ApiClient.Listener {
         // "Offline" word), the offline detail line, then sessionSummary and
         // the clock. No "live" word — the dot carries it (green/amber/red).
         Theme.setText(hostText, HomePresentation.hostLabel(snap?.hostName))
+        bindPcCount(snap?.hosts)
         if (live) {
             linkText.visibility = View.GONE
             linkIcon.visibility = View.VISIBLE
@@ -1543,7 +1567,7 @@ class HomeActivity : Activity(), ApiClient.Listener {
             headerRow.visibility = View.GONE
             val group = groups.firstOrNull { it.name == selProject }
             rail.bindProject(
-                group?.let { projectPanel(it.name, it.sessions, nowMs) },
+                group?.let { projectPanel(it.label, it.sessions, nowMs) },
                 boundHostName,
                 offline,
             )
