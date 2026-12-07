@@ -174,6 +174,23 @@ class MergedViewTest(HubCase):
         raw = opaque_session_id(DEMO_EDIT_SOURCE)
         self.assertNotIn(raw, self.peer_session_ids(snap))
 
+    def test_open_forwarded_to_owning_peer(self) -> None:
+        snap = self.wait_for_host("LAPTOP", online=True)
+        sid = self.peer_session_ids(snap)[0]
+        status, body = call(f"{self.hub_url}/v1/sessions/{sid}/open", token=HUB_TOKEN, method="POST")
+        self.assertEqual(status, 200)
+        self.assertEqual(body, {"demo": True, "focused": False})
+
+    def test_end_forwarded_to_owning_peer(self) -> None:
+        snap = self.wait_for_host("LAPTOP", online=True)
+        # /end resolves Claude sessions only (contract v1).
+        sid = next(s["opaqueId"] for p in snap["providers"] if p["id"] == "claude"
+                   for s in p["sessions"] if s.get("host") == "LAPTOP")
+        status, body = call(f"{self.hub_url}/v1/sessions/{sid}/end", token=HUB_TOKEN, method="POST")
+        self.assertEqual(status, 200)
+        self.assertIs(body.get("ended"), True)
+        self.assertIn("project", body)
+
     def test_unknown_peer_gets_session_gone_shape(self) -> None:
         status, body = call(f"{self.hub_url}/v1/sessions/p~nobody~s-aaaaaaaa/open",
                             token=HUB_TOKEN, method="POST")

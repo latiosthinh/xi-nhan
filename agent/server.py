@@ -68,6 +68,9 @@ _OPEN_REASONS = frozenset(
 # END_TIMEOUT_SECONDS (grace 5 s + terminate fits inside it).
 END_TIMEOUT_SECONDS = 15.0
 _END_PATH_RE = re.compile(r"^/v1/sessions/(?P<id>[^/]+)/end$")
+# Hub routing of a peer's session (`p~<peerName>~<id>`), hub only.
+_PEER_ROUTE_RE = re.compile(
+    r"^/v1/sessions/p~(?P<peer>[^~/]+)~(?P<id>[^/~]+)/(?P<action>open|end)$")
 _END_REASONS = frozenset(
     {"no_process", "ambiguous_window", "desktop_app_session", "host_process",
      "timeout"})
@@ -866,6 +869,11 @@ def make_handler(core: AgentCore, hub: EventHub, *, token: str,
             # Auth BEFORE route lookup on both listeners (USB loopback + LAN).
             if not self._require_auth():
                 return
+            m = _PEER_ROUTE_RE.match(path)
+            if m and peers is not None:
+                self._handle_peer_route(m.group("peer"), m.group("id"),
+                                        m.group("action"))
+                return
             m = _OPEN_PATH_RE.match(path)
             if m:
                 self._handle_open(m.group("id"))
@@ -1060,6 +1068,38 @@ def make_handler(core: AgentCore, hub: EventHub, *, token: str,
             self._send_json(503 if reason == "timeout" else 409,
                             {"ended": False, "reason": reason,
                              "message": _end_failure_message(reason, project)})
+
+        # -- hub routing to a peer ---------------------------------------
+        def _handle_peer_route(self, peer_name: str, raw_id: str, action: str) -> None:
+            """Forward open/end for `p~<peer>~<id>` to that PC as `<id>` (hub only).
+
+            Unknown, offline or malformed peers answer the same `session_gone`
+            shape the contract uses for an unknown session.
+            """
+            if self._body_present():
+                self._send_json(400, {"error": "bad_request",
+                                      "message": "body must be empty"})
+                return
+            result = peers.forward(peer_name, action, raw_id) if peers else None
+            if result is None:
+                log.info("%s peer route outcome=session_gone", action)
+                if action == "open":
+                    self._send_json(404, {"focused": False, "reason": "session_gone"})
+                else:
+                    self._send_json(404, {"ended": False, "reason": "session_gone",
+                                          "message": _END_MESSAGES["session_gone"]})
+                return
+            status, body = result
+            if status == 503 and not body:
+                log.info("%s peer route outcome=timeout", action)
+                if action == "open":
+                    self._send_json(503, {"focused": False, "reason": "timeout"})
+                else:
+                    self._send_json(503, {"ended": False, "reason": "timeout",
+                                          "message": _END_MESSAGES["timeout"]})
+                return
+            log.info("%s peer route outcome=forwarded status=%s", action, status)
+            self._send_json(status, body)
 
         # -- bodies -------------------------------------------------------
         def _read_body(self) -> bytes:
