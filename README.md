@@ -44,10 +44,21 @@ dock blinks at you.
 
 ## See it in action
 
-- [Dock overview with live state changes](docs/assets/demo-overview.mp4)
-- [Project view: Agents and Tasks tabs](docs/assets/demo-project.mp4)
-- [Usage limits: pace meters and 7-day spend](docs/assets/demo-limits.mp4)
-- [Needs-you banner and blinking tile](docs/assets/demo-needs-you.mp4)
+**Dock overview with live state changes**
+
+https://github.com/user-attachments/assets/d6d1ae8f-da42-463d-866b-ff955185b7d7
+
+**Project view: Agents and Tasks tabs**
+
+https://github.com/user-attachments/assets/dc402f78-a358-442d-9abf-1bc97069bc42
+
+**Usage limits: meters and 7-day spend**
+
+https://github.com/user-attachments/assets/63609daa-de6b-46ce-bca0-9d0268572a76
+
+**Needs-you banner and blinking tile**
+
+https://github.com/user-attachments/assets/a24b83af-10a7-400e-adf1-6180a7f68ef3
 
 ## Features
 
