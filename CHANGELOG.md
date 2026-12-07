@@ -3,6 +3,34 @@
 All notable changes to XiNhan are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.0] - 2026-12-07
+
+### Added
+
+- More than one PC: the PC the dock is paired with can act as a LAN hub and merge sessions from the agents on your other PCs (`peers` in config or `--peers <file>`). Tiles show which PC a session is on, the header shows "N of M PCs online", and Show/End route to the owning PC. `py -m agent peer-info` prints a PC's LAN address and certificate path for setup.
+- USB trident icon for USB transport.
+
+### Changed
+
+- Limits page opens about 50 times faster after the first tap (about 250 ms down to about 5 ms).
+- Lower idle CPU: one shared 12 fps animation clock, and no redraws while idle or off screen.
+- Agent reads transcripts incrementally.
+- Lighter, consistent typography across the dock.
+- Usage meters are thicker. The pace tick is removed.
+- The per-model limit row is now Fable (Opus shares the main pool).
+- Detail rows are centred.
+- CI builds and tests on Java 21. Dependencies upgraded: Android Gradle Plugin 9.5, Kotlin (now built in to the Android Gradle Plugin), Robolectric 4.18, Gradle 9.9, and GitHub Actions.
+
+### Fixed
+
+- The active slide dot uses the primary colour.
+- The header clock keeps ticking and is visible.
+- Tab pills show on first bind.
+- The end dot no longer clips at the meter end.
+- Meter glow fades without an edge.
+- Peer ids with percent-encoding are decoded correctly.
+- No top rule above the first detail row.
+
 ## [0.1.0] - 2026-12-05
 
 ### Added
