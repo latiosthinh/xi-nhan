@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import builtins
 import json
+import os
 import re
 import tempfile
 import unittest
@@ -335,6 +336,65 @@ class TestNoCredentialAccess(Case):
         with patch.dict("os.environ", {"LOCALAPPDATA": str(self.root)}):
             self.assertEqual(cfg.claude_limits_path,
                              self.root / "xperia-dock" / "claude-limits.json")
+
+
+class TestLimitsPathResolution(unittest.TestCase):
+    """Plain %LOCALAPPDATA% path vs the MSIX package copy; newest mtime wins."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.local = Path(tmp.name)
+        self.plain = self.local / "xperia-dock" / "claude-limits.json"
+        self.pkg = (self.local / "Packages" / "Claude_0123456789abc" / "LocalCache"
+                    / "Local" / "xperia-dock" / "claude-limits.json")
+        env = patch.dict("os.environ", {"LOCALAPPDATA": str(self.local)})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def put(self, path: Path, mtime: float) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("{}", encoding="utf-8")
+        os.utime(path, (mtime, mtime))
+
+    def test_only_plain_path_exists(self) -> None:
+        self.put(self.plain, 1_000)
+        self.assertEqual(make_config().claude_limits_path, self.plain)
+
+    def test_only_package_path_exists(self) -> None:
+        self.put(self.pkg, 1_000)
+        self.assertEqual(make_config().claude_limits_path, self.pkg)
+
+    def test_both_exist_newest_wins(self) -> None:
+        self.put(self.plain, 2_000)
+        self.put(self.pkg, 1_000)
+        self.assertEqual(make_config().claude_limits_path, self.plain)
+        self.put(self.pkg, 3_000)
+        self.assertEqual(make_config().claude_limits_path, self.pkg)
+
+    def test_neither_exists_gives_plain_path_not_installed(self) -> None:
+        self.assertEqual(make_config().claude_limits_path, self.plain)
+        r = ClaudeLimitsFetcher(str(make_config().claude_limits_path)).fetch()
+        self.assertEqual(r["error"], NOT_INSTALLED_ERROR)
+
+    def test_explicit_config_path_wins(self) -> None:
+        explicit = self.local / "custom" / "limits.json"
+        self.put(self.plain, 9_000)
+        self.put(self.pkg, 9_000)
+        cfg = make_config(paths={"claudeLimits": str(explicit)})
+        self.assertEqual(cfg.claude_limits_path, explicit)
+
+    def test_glob_refreshes_at_most_once_per_minute(self) -> None:
+        cfg = make_config()
+        self.put(self.plain, 1_000)
+        clock = [100.0]
+        with patch("agent.config.time.monotonic", lambda: clock[0]):
+            self.assertEqual(cfg.claude_limits_path, self.plain)
+            self.put(self.pkg, 5_000)  # newer, but inside the 60 s window
+            clock[0] = 130.0
+            self.assertEqual(cfg.claude_limits_path, self.plain)
+            clock[0] = 161.0  # past the window: re-resolved
+            self.assertEqual(cfg.claude_limits_path, self.pkg)
 
 
 class TestAgentSourceHasNoOutwardAuth(unittest.TestCase):

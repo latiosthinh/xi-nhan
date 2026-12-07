@@ -6,11 +6,39 @@ import copy
 import json
 import os
 import re
+import time
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+
+_LIMITS_FILE_PARTS = ("xperia-dock", "claude-limits.json")
+_LIMITS_PACKAGE_GLOB = "Packages/Claude_*/LocalCache/Local/xperia-dock/claude-limits.json"
+_LIMITS_GLOB_SECONDS = 60.0
+
+
+def _newest_limits_file(local: Path) -> Path:
+    """Newest existing dock-limits file under %LOCALAPPDATA%; plain path if none.
+
+    The MSIX-packaged Claude app redirects its %LOCALAPPDATA% writes into
+    its private package folder (Packages/Claude_<id>/LocalCache/Local).
+    """
+    candidates = [local.joinpath(*_LIMITS_FILE_PARTS)]
+    try:
+        candidates += list(local.glob(_LIMITS_PACKAGE_GLOB))
+    except OSError:
+        pass
+    best: Path | None = None
+    best_mtime = -1.0
+    for path in candidates:
+        try:
+            mtime = path.stat().st_mtime
+        except OSError:
+            continue
+        if mtime > best_mtime:
+            best, best_mtime = path, mtime
+    return best if best is not None else candidates[0]
 
 _SECRET_KEY_HINTS = ("token", "pin", "password", "secret", "apikey", "api_key", "credential")
 
@@ -353,6 +381,8 @@ class Config:
         _validate(data)
         self._data: dict[str, Any] = _deep_merge(DEFAULTS, data)
         self.path: Path | None = Path(path) if path is not None else None
+        # (checked_at monotonic, %LOCALAPPDATA% root, chosen limits file)
+        self._limits_pick: tuple[float, Path, Path] | None = None
 
     # -- construction -----------------------------------------------------
     @classmethod
@@ -528,13 +558,26 @@ class Config:
 
     @property
     def claude_limits_path(self) -> Path:
-        """File the dock-limits mod writes (no sign-in, no network)."""
+        """File the dock-limits mod writes (no sign-in, no network).
+
+        An explicit `paths.claudeLimits` wins. Otherwise the file is picked
+        from the plain %LOCALAPPDATA% path and from the MSIX-packaged Claude
+        app's private copy (`Packages\\Claude_*\\LocalCache\\Local\\...`); the
+        newest one wins. The package folder is globbed at most once per
+        `_LIMITS_GLOB_SECONDS`, so a reinstall or a new package id is picked up.
+        """
         raw = self._data.get("paths", {}).get("claudeLimits")
         if raw:
             return self._expand(str(raw))
         base = os.environ.get("LOCALAPPDATA")
         root = Path(base) if base else Path.home() / "AppData" / "Local"
-        return root / "xperia-dock" / "claude-limits.json"
+        now = time.monotonic()
+        cached = self._limits_pick
+        if cached is not None and cached[1] == root and now - cached[0] < _LIMITS_GLOB_SECONDS:
+            return cached[2]
+        chosen = _newest_limits_file(root)
+        self._limits_pick = (now, root, chosen)
+        return chosen
 
     @property
     def store_path(self) -> Path:

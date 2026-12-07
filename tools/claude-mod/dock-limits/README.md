@@ -43,6 +43,18 @@ millisecond cannot pick the same name.
 
 The agent reads that path (`paths.claudeLimits` in its config overrides it).
 
+The Claude desktop app is MSIX-packaged, so the mod's writes can be redirected
+into the app's private package folder instead:
+
+```
+%LOCALAPPDATA%\Packages\Claude_<publisherId>\LocalCache\Local\xperia-dock\claude-limits.json
+```
+
+When `paths.claudeLimits` is not set, the agent looks at both locations and uses
+the file with the newest modification time. The package folder is searched at
+most once a minute, so a reinstall that changes the publisher id is picked up.
+Do not hard-code the id.
+
 ## Install (user scope)
 
 Nothing installs it for you. Run these yourself, from any folder:
