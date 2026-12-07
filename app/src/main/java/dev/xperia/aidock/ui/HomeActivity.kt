@@ -318,6 +318,12 @@ class VisibilityGate {
     }
 }
 
+/**
+ * Wall clock for the header clock and its tick. Defaults to the system clock;
+ * tests replace it to step across a minute boundary.
+ */
+internal var homeWallNowMs: () -> Long = System::currentTimeMillis
+
 // R12: the header/grid gap rides on the header row's bottom margin (a GONE
 // header takes no margin space), so the grid top lines up with the pane — and
 // the rail — top on projects home and the session list keeps its 6 dp gap.
@@ -557,7 +563,7 @@ class HomeActivity : Activity(), ApiClient.Listener {
      */
     private val tickRunnable = object : Runnable {
         override fun run() {
-            Theme.setText(clockText, clockFmt.format(Instant.ofEpochMilli(System.currentTimeMillis())))
+            Theme.setText(clockText, clockFmt.format(Instant.ofEpochMilli(homeWallNowMs())))
             applyBurnInShift()
             val snap = api.snapshot
             if (snap != null) {
@@ -685,16 +691,25 @@ class HomeActivity : Activity(), ApiClient.Listener {
         }
         strip.addView(clockText, itemParams(dp(12)))
         // Perf: the clock's "HH:mm" is constant-width — freeze its measured box
-        // after first layout so the ticking text takes TextView's bounds-
-        // identical swap path (fixed width + unchanged height, no requestLayout).
-        clockText.post {
-            val lp = clockText.layoutParams
-            if (lp != null && lp.width == LinearLayout.LayoutParams.WRAP_CONTENT) {
-                lp.width = clockText.width
-                lp.height = clockText.height
-                clockText.layoutParams = lp
+        // after the first REAL layout so the ticking text takes TextView's
+        // bounds-identical swap path (fixed width + unchanged height, no
+        // requestLayout). Freezing from a post() that ran before layout pinned
+        // width 0 and hid the clock for good, so wait for a non-empty layout.
+        clockText.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
+            override fun onLayoutChange(
+                v: View, left: Int, top: Int, right: Int, bottom: Int,
+                oldLeft: Int, oldTop: Int, oldRight: Int, oldBottom: Int,
+            ) {
+                if (right - left <= 0 || bottom - top <= 0) return
+                v.removeOnLayoutChangeListener(this)
+                val lp = v.layoutParams
+                if (lp != null && lp.width == LinearLayout.LayoutParams.WRAP_CONTENT) {
+                    lp.width = right - left
+                    lp.height = bottom - top
+                    v.layoutParams = lp
+                }
             }
-        }
+        })
         root.addView(strip, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(20)))
 
         // ---- main area: grid + rail / empty state / limits table
@@ -1377,7 +1392,7 @@ class HomeActivity : Activity(), ApiClient.Listener {
         bindSummary(
             if (primary == null) emptyList() else HomePresentation.stripSummary(primary.sessions, nowMs),
         )
-        Theme.setText(clockText, clockFmt.format(Instant.ofEpochMilli(System.currentTimeMillis())))
+        Theme.setText(clockText, clockFmt.format(Instant.ofEpochMilli(homeWallNowMs())))
 
         // limits bar (stays mounted in both modes)
         limitsBar.bind(snap?.providers.orEmpty(), nowMs)
@@ -1636,7 +1651,7 @@ class HomeActivity : Activity(), ApiClient.Listener {
      */
     private fun nextTickDelayMs(): Long {
         var delay = MAX_TICK_MS
-        val wall = System.currentTimeMillis()
+        val wall = homeWallNowMs()
         delay = minOf(delay, 60_000L - wall % 60_000L) // minute clock
         val elapsed = SystemClock.elapsedRealtime()
         delay = minOf(delay, BURN_IN_INTERVAL_MS - elapsed % BURN_IN_INTERVAL_MS)
