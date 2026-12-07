@@ -165,21 +165,43 @@ object SessionPresentation {
 
     // ------------------------------------------------------- C10 grouping
 
-    /** One project folder's sessions, most urgent first. */
-    data class ProjectGroup(val name: String, val sessions: List<Session>)
+    /**
+     * One project's sessions, most urgent first. [name] is the grouping key
+     * ([projectKey]: `host/folder` on a multi-PC view, else the folder);
+     * [label] is the folder shown to the user; [host] the PC (null = single PC).
+     */
+    data class ProjectGroup(
+        val name: String,
+        val sessions: List<Session>,
+        val label: String = name,
+        val host: String? = null,
+    )
 
     /**
-     * Group by project folder name (one tile per project). Expects [sorted]
+     * Group by project key (one tile per project per PC). Expects [sorted]
      * order in, so groups take the position of their most urgent session
      * (needs-you > working > done > idle, then most recent activity).
      */
     fun groupProjects(sorted: List<Session>): List<ProjectGroup> {
-        val byName = LinkedHashMap<String, ArrayList<Session>>()
+        val byKey = LinkedHashMap<String, ArrayList<Session>>()
         for (s in sorted) {
-            val name = projectFolder(s.project)
-            byName.getOrPut(name) { ArrayList() }.add(s)
+            byKey.getOrPut(projectKey(s)) { ArrayList() }.add(s)
         }
-        return byName.map { (name, list) -> ProjectGroup(name, list) }
+        return byKey.map { (key, list) ->
+            val first = list.first()
+            ProjectGroup(key, list, projectFolder(first.project), first.host)
+        }
+    }
+
+    /**
+     * Project grouping key: the folder alone on one PC; `host/folder` when the
+     * session came from a hub that sees several PCs, so the same repo name on
+     * two PCs gives two tiles. Single-PC snapshots carry no host: unchanged.
+     */
+    fun projectKey(s: Session): String {
+        val folder = projectFolder(s.project)
+        val host = s.host?.takeIf { it.isNotEmpty() } ?: return folder
+        return "$host/$folder"
     }
 
     /** "project/path label" (contract v1) -> project folder name. */
@@ -496,8 +518,8 @@ object SessionPresentation {
     fun bannerTarget(sessions: List<Session>, opaqueId: String, nowMs: Long): BannerTarget? {
         val sorted = sorted(sessions, nowMs)
         val s = sorted.firstOrNull { it.opaqueId == opaqueId } ?: return null
-        val name = projectFolder(s.project)
-        val group = sorted.filter { projectFolder(it.project) == name }
+        val name = projectKey(s)
+        val group = sorted.filter { projectKey(it) == name }
         val index = group.indexOfFirst { it.opaqueId == opaqueId }
         if (index < 0) return null
         return BannerTarget(name, index / perPage(group.size), opaqueId)
@@ -596,17 +618,24 @@ object SessionPresentation {
         val activity: String = "",
         /** G19: non-null on the project tile currently showing the action row. */
         val actions: ActionRow? = null,
+        /** Session tiles on a multi-PC view: the PC name caption (TEXT3); "" = none. */
+        val host: String = "",
     )
 
     data class GridModel(
         val level: GridLevel,
         val tiles: List<Tile>,
         val pager: Pager?,
+        /** Grouping key of the open project ([projectKey]); "" at home. */
         val projectName: String,
         val projectSummary: String,
         val itemCount: Int,
         /** C6: offline dims the tiles (~60%); it never swaps animations. */
         val dimmed: Boolean,
+        /** Folder shown in the panel header (the key minus its PC prefix). */
+        val projectLabel: String = projectName,
+        /** PC of the open project; null = single PC (no "on HOST" line). */
+        val projectHost: String? = null,
     )
 
     /** F2: one ordering + grouping pass over the wire sessions. */
@@ -675,7 +704,7 @@ object SessionPresentation {
         val sorted = ord.sorted
         val projectLevel = level as? GridLevel.Project
         val pool = if (projectLevel != null) {
-            sorted.filter { projectFolder(it.project) == projectLevel.name }
+            sorted.filter { projectKey(it) == projectLevel.name }
         } else {
             sorted
         }
@@ -715,6 +744,8 @@ object SessionPresentation {
             },
             itemCount = itemCount,
             dimmed = offline,
+            projectLabel = pool.firstOrNull()?.let { projectFolder(it.project) }.orEmpty(),
+            projectHost = pool.firstOrNull()?.host,
         )
     }
 
@@ -751,6 +782,7 @@ object SessionPresentation {
             ago = tileAgo(s, nowMs),
             showAgo = true,
             activity = activityTextFor(s, false, nowMs, zone),
+            host = s.host.orEmpty(),
         )
     }
 
@@ -766,15 +798,15 @@ object SessionPresentation {
         val isPinned = g.name in pinned
         return Tile(
             key = g.name,
-            title = g.name,
+            title = g.label,
             chips = sessionChips(g.sessions, nowMs),
             anim = animationFor(top, false, nowMs),
             selected = g.name == selectedName,
             pinned = isPinned,
-            label = "Show ${g.name} in the panel",
+            label = "Show ${g.label} in the panel",
             actions = if (g.name == actionsFor) {
                 ActionRow(
-                    backLabel = "Back to ${g.name}",
+                    backLabel = "Back to ${g.label}",
                     pinLabel = if (isPinned) "Unpin" else "Pin",
                     pinFilled = !isPinned,
                     showLabel = "Show ${g.name} on PC",

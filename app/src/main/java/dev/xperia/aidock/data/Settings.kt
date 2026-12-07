@@ -29,6 +29,18 @@ class ProjectPins(
     }
 
     fun snapshot(): Set<String> = names.toSet()
+
+    /**
+     * Multi-PC keys are `host/project`. Pins saved while only one PC was in
+     * view were plain project names: they belong to the hub's own PC [host].
+     */
+    fun migrateToHost(host: String) {
+        if (host.isEmpty() || names.none { !it.contains('/') }) return
+        val migrated = names.map { if (it.contains('/')) it else "$host/$it" }
+        names.clear()
+        names.addAll(migrated)
+        save(names.toSet())
+    }
 }
 
 /**

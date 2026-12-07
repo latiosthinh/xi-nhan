@@ -184,6 +184,8 @@ data class Session(
     val costUsd: Double? = null,
     /** G27: running background work; null/absent = nothing running (old agents). */
     val bg: BgInfo? = null,
+    /** PC that runs this session (hub view); null = single PC / old agent. */
+    val host: String? = null,
 )
 
 data class Counts(
@@ -201,6 +203,19 @@ data class NotificationItem(
     val occurredAt: String,
     /** Activity captured at transition time; null = not captured. */
     val activity: String? = null,
+    /** PC that emitted it (hub view, contract v1); null = single PC. */
+    val host: String? = null,
+)
+
+/**
+ * One PC in a hub snapshot (`hosts[]`, contract v1). The hub's own PC is
+ * first. [online] false = its last good data is older than 30 s (its sessions
+ * are not in the snapshot). [lastSeen] = its last good observedAt, null = never.
+ */
+data class HostInfo(
+    val name: String,
+    val online: Boolean,
+    val lastSeen: String? = null,
 )
 
 data class Provider(
@@ -239,4 +254,9 @@ data class Snapshot(
     val notifications: List<NotificationItem>,
     /** Demo-mode payload ("demo": true): synthetic, never cached (G25.2). */
     val isDemo: Boolean = false,
-)
+    /** Hub view: every PC (hub first). null = absent (single PC). */
+    val hosts: List<HostInfo>? = null,
+) {
+    /** More than one PC in view: sessions group by host and show host captions. */
+    val isMultiHost: Boolean get() = (hosts?.size ?: 0) > 1
+}

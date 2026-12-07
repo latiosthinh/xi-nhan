@@ -42,7 +42,19 @@ object SnapshotParser {
             petState = PetState.fromWire(o.nullableString("petState")),
             notifications = notifications,
             isDemo = o.optBoolean("demo", false),
+            hosts = o.optJSONArray("hosts")?.let { parseHosts(it) },
         )
+    }
+
+    /** Hub `hosts[]`; malformed entries are skipped, an empty list stays a list. */
+    private fun parseHosts(arr: JSONArray): List<HostInfo> {
+        val out = ArrayList<HostInfo>(arr.length())
+        for (i in 0 until arr.length()) {
+            val h = arr.optJSONObject(i) ?: continue
+            val name = h.nullableString("name")?.takeIf { it.isNotEmpty() } ?: continue
+            out.add(HostInfo(name = name, online = h.optBoolean("online", false), lastSeen = h.nullableString("lastSeen")))
+        }
+        return out
     }
 
     fun parseNotification(json: String): NotificationItem = parseNotification(JSONObject(json))
@@ -55,6 +67,7 @@ object SnapshotParser {
         kind = NotificationKind.fromWire(o.nullableString("kind")),
         occurredAt = o.optString("occurredAt", ""),
         activity = o.nullableString("activity"),
+        host = o.nullableString("host"),
     )
 
     private fun parseProvider(o: JSONObject, observedAtMs: Long?): Provider = Provider(
@@ -175,6 +188,7 @@ object SnapshotParser {
                     contextSizeTokens = s.nullableLong("contextSizeTokens"),
                     costUsd = s.nullableDouble("costUsd"),
                     bg = s.optJSONObject("bg")?.let { parseBg(it, observedAtMs) },
+                    host = s.nullableString("host"),
                 ),
             )
         }

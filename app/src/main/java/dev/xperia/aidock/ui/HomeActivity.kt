@@ -23,6 +23,7 @@ import dev.xperia.aidock.data.ApiClient
 import dev.xperia.aidock.data.BgKind
 import dev.xperia.aidock.data.ConnState
 import dev.xperia.aidock.data.DebugThreads
+import dev.xperia.aidock.data.HostInfo
 import dev.xperia.aidock.data.NotificationItem
 import dev.xperia.aidock.data.Provider
 import dev.xperia.aidock.data.Session
@@ -155,7 +156,7 @@ object HomePresentation {
      */
     fun topSessionOf(sessions: List<Session>, projectName: String, nowMs: Long): Session? =
         SessionPresentation.sorted(sessions, nowMs)
-            .firstOrNull { SessionPresentation.projectFolder(it.project) == projectName }
+            .firstOrNull { SessionPresentation.projectKey(it) == projectName }
 
     /** The Claude provider when present, else the first provider. */
     fun primaryProvider(providers: List<Provider>): Provider? =
@@ -356,6 +357,8 @@ class HomeActivity : Activity(), ApiClient.Listener {
     private lateinit var backPill: LinearLayout
     private lateinit var headerName: TextView
     private lateinit var headerSummary: TextView
+    private lateinit var headerHost: TextView
+    private lateinit var headerPcs: TextView
     private lateinit var grid: SessionGridView
     private lateinit var rail: SessionRailView
     private lateinit var emptyView: LinearLayout
@@ -411,6 +414,29 @@ class HomeActivity : Activity(), ApiClient.Listener {
     /** G8 End target: the selected session (project level has no End). */
     private var boundEndTarget: Session? = null
     private var boundHostName: String? = null
+
+    /**
+     * Multi-PC header: "on <HOST>" for the open project's PC and a "N PCs"
+     * label; an offline PC dims the label to "M of N PCs online". Single PC
+     * (no hosts, or one entry): both views stay GONE.
+     */
+    private fun bindHeaderHosts(projectHost: String?, hosts: List<HostInfo>?) {
+        val multi = (hosts?.size ?: 0) > 1
+        if (projectHost == null || !multi) {
+            headerHost.visibility = View.GONE
+            headerPcs.visibility = View.GONE
+            return
+        }
+        val all = hosts.orEmpty()
+        val online = all.count { it.online }
+        Theme.setText(headerHost, "on $projectHost")
+        headerHost.visibility = View.VISIBLE
+        val text = if (online == all.size) "${all.size} PCs" else "$online of ${all.size} PCs online"
+        Theme.setText(headerPcs, text)
+        headerPcs.setTextColor(if (online == all.size) Theme.TEXT2 else Theme.TEXT3)
+        headerPcs.tooltipText = "$online of ${all.size} PCs online"
+        headerPcs.visibility = View.VISIBLE
+    }
 
     /** G8 modal end dialog (view + pure state machine). */
     private val endDialog = EndDialog()
@@ -709,6 +735,20 @@ class HomeActivity : Activity(), ApiClient.Listener {
             maxLines = 1
             fontFeatureSettings = "tnum"
         }
+        // Multi-PC only (GONE on one PC, so the header is unchanged there).
+        headerHost = TextView(this).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11f)
+            setTextColor(Theme.TEXT3)
+            maxLines = 1
+            visibility = View.GONE
+        }
+        headerPcs = TextView(this).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11f)
+            setTextColor(Theme.TEXT2)
+            maxLines = 1
+            fontFeatureSettings = "tnum"
+            visibility = View.GONE
+        }
         headerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -718,6 +758,12 @@ class HomeActivity : Activity(), ApiClient.Listener {
             addView(headerName, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginStart = dp(8)
             })
+            addView(headerHost, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { marginStart = dp(8) })
+            addView(headerPcs, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { marginStart = dp(6) })
             addView(headerSummary, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply { marginStart = dp(8) })
@@ -1237,7 +1283,7 @@ class HomeActivity : Activity(), ApiClient.Listener {
         val outcome = endOutcome(boundSessions, s.opaqueId, agentNowMs())
         val level = gridState.level
         if (outcome.projectEmptied && level is SessionPresentation.GridLevel.Project &&
-            level.name == SessionPresentation.projectFolder(s.project)
+            level.name == SessionPresentation.projectKey(s)
         ) {
             gridState.back()
         } else {
@@ -1429,6 +1475,8 @@ class HomeActivity : Activity(), ApiClient.Listener {
         val now = android.os.SystemClock.elapsedRealtime()
         if (!(if (nav) bindGate.allowNav(now) else bindGate.allowData(now))) return
         val sessions = liveSessions(snap)
+        // Multi-PC: pins saved before the hub view were for the hub's own PC.
+        if (snap.isMultiHost) snap.hosts?.firstOrNull()?.let { settings.pins.migrateToHost(it.name) }
         boundSessions = sessions
         boundHostName = HomePresentation.hostLabel(snap.hostName)
         // F2: ordering + grouping computed once per data change or effective-
@@ -1439,13 +1487,13 @@ class HomeActivity : Activity(), ApiClient.Listener {
 
         // C10: the project level dies with its last session ("End" case).
         var projName: String? = (gridState.level as? SessionPresentation.GridLevel.Project)?.name
-        if (projName != null && sessions.none { SessionPresentation.projectFolder(it.project) == projName }) {
+        if (projName != null && sessions.none { SessionPresentation.projectKey(it) == projName }) {
             gridState.back()
             projName = null
         }
         if (projName != null) {
             // Session level: the selected session (G8 panel shows that session).
-            val pool = sessions.filter { SessionPresentation.projectFolder(it.project) == projName }
+            val pool = sessions.filter { SessionPresentation.projectKey(it) == projName }
             val sel = HomePresentation.resolveSelection(gridState.selectedSessionId, pool, nowMs)
             boundCount = pool.size
             gridState.refresh(boundCount)
@@ -1460,8 +1508,9 @@ class HomeActivity : Activity(), ApiClient.Listener {
             )
             grid.bind(model)
             headerRow.visibility = View.VISIBLE
-            Theme.setText(headerName, model.projectName)
+            Theme.setText(headerName, model.projectLabel)
             Theme.setText(headerSummary, model.projectSummary)
+            bindHeaderHosts(model.projectHost, snap.hosts)
             rail.bindSession(sel, boundHostName, nowMs, offline)
             boundOpenTarget = sel
             boundEndTarget = sel

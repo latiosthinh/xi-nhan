@@ -899,11 +899,17 @@ class SessionGridView @JvmOverloads constructor(
             cell.ago.visibility = if (t.showAgo) VISIBLE else GONE
         }
         if (t.showAgo) Theme.setText(cell.ago, t.ago)
-        if (cell.activityShown != t.activity.isNotEmpty()) {
-            cell.activityShown = t.activity.isNotEmpty()
-            cell.activity.visibility = if (t.activity.isNotEmpty()) VISIBLE else GONE
+        // The secondary line carries the PC caption on a multi-PC view (TEXT3
+        // host, then the activity); one line either way, so the tile height holds.
+        val showLine = t.activity.isNotEmpty() || t.host.isNotEmpty()
+        if (cell.activityShown != showLine) {
+            cell.activityShown = showLine
+            cell.activity.visibility = if (showLine) VISIBLE else GONE
         }
-        if (t.activity.isNotEmpty()) Theme.setText(cell.activity, t.activity)
+        if (showLine) {
+            val line = activityLine(t)
+            if (cell.activity.text?.toString() != line.toString()) cell.activity.text = line
+        }
         setChips(cell, t.chips)
         if (cell.pinned != t.pinned) {
             cell.pinned = t.pinned
@@ -1553,5 +1559,19 @@ class SessionGridView @JvmOverloads constructor(
 
         /** G19 action-row pin icon stroke (v6: #ECEEF1 width 1.4). */
         const val ACTION_PIN_STROKE_DP = 1.4f
+    }
+}
+
+/** Secondary line text: "<host> · <activity>" with the host in TEXT3 (multi-PC only). */
+private fun activityLine(t: Tile): CharSequence {
+    if (t.host.isEmpty()) return t.activity
+    val text = if (t.activity.isEmpty()) t.host else "${t.host} · ${t.activity}"
+    return android.text.SpannableString(text).apply {
+        setSpan(
+            android.text.style.ForegroundColorSpan(Theme.TEXT3),
+            0,
+            t.host.length,
+            android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+        )
     }
 }

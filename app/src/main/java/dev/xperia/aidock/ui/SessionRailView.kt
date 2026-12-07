@@ -569,9 +569,9 @@ data class EndOutcome(val selectedId: String?, val projectEmptied: Boolean)
 fun endOutcome(sessions: List<Session>, endedId: String, nowMs: Long): EndOutcome {
     val sorted = SessionPresentation.sorted(sessions, nowMs)
     val ended = sorted.firstOrNull { it.opaqueId == endedId }
-    val project = ended?.let { SessionPresentation.projectFolder(it.project) }
+    val project = ended?.let { SessionPresentation.projectKey(it) }
     val pool = if (project != null) {
-        sorted.filter { SessionPresentation.projectFolder(it.project) == project }
+        sorted.filter { SessionPresentation.projectKey(it) == project }
     } else {
         sorted
     }
