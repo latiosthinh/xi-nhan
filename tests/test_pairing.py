@@ -71,7 +71,11 @@ class _SnapHandler(http.server.BaseHTTPRequestHandler):
         ok = (self.headers.get("Authorization") == f"Bearer {PEER_TOKEN}"
               and self.path.startswith("/v1/snapshot"))
         status = self.server.status if ok else 401  # type: ignore[attr-defined]
-        body = json.dumps({"sessions": [{"id": "s-1"}, {"id": "s-2"}]}).encode("utf-8")
+        # Real snapshot shape: sessions live under providers[i]["sessions"].
+        body = json.dumps({"providers": [
+            {"id": "claude", "sessions": [{"id": "s-1"}, {"id": "s-2"}]},
+            {"id": "codex", "sessions": [{"id": "s-3"}]},
+        ], "counts": {}, "notifications": []}).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -290,7 +294,7 @@ class HubAddPeerTest(PairingCase):
         rc, out, err = self.run_cli(cli.cmd_add_peer, cfg, self.code())
         self.assertEqual(rc, 0, err)
         self.assertIn("Added peer LAPTOP (https://127.0.0.1:", out)
-        self.assertIn("2 sessions now", out)
+        self.assertIn("3 sessions now", out)
         self.assertIn("Restart this agent", out)
         self.assertNotIn(PEER_TOKEN, out + err)
         saved = self.root / "certs" / "peer-LAPTOP.pem"
@@ -398,6 +402,18 @@ class PairCodeCommandTest(PairingCase):
         rc, out, err = self.run_cli(cli.cmd_pair_code, load_config(self.cfg_path), "bad~name")
         self.assertEqual(rc, 2)
         self.assertNotIn(PAIR_PREFIX, out)
+
+
+class CountSessionsTest(unittest.TestCase):
+    def test_counts_across_providers(self) -> None:
+        snap = {"providers": [{"sessions": [{}, {}]}, {"sessions": [{}]}, {"sessions": []}]}
+        self.assertEqual(cli._count_sessions(snap), 3)
+
+    def test_bad_shapes_count_as_zero_or_skip(self) -> None:
+        self.assertEqual(cli._count_sessions({}), 0)
+        self.assertEqual(cli._count_sessions({"providers": "nope"}), 0)
+        self.assertEqual(cli._count_sessions(
+            {"providers": [None, {"sessions": "x"}, {"sessions": [{}]}]}), 1)
 
 
 class CliArgumentTest(unittest.TestCase):

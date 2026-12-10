@@ -324,6 +324,15 @@ def cmd_pair_code(cfg: Config, name_arg: str | None) -> int:
     return 0
 
 
+def _count_sessions(snap: dict[str, Any]) -> int:
+    """Sessions across all providers in a peer snapshot (sessions sit under providers[])."""
+    providers = snap.get("providers")
+    if not isinstance(providers, list):
+        return 0
+    return sum(len(p.get("sessions") or []) for p in providers
+               if isinstance(p, dict) and isinstance(p.get("sessions"), list))
+
+
 def cmd_add_peer(cfg: Config, code_arg: str | None) -> int:
     """Hub side: check a pair code, pin the peer's cert, verify its snapshot, save it.
 
@@ -383,7 +392,7 @@ def cmd_add_peer(cfg: Config, code_arg: str | None) -> int:
         print("peer's snapshot reply was not valid; not added", file=sys.stderr)
         return 1
     os.replace(staged, cert_file)
-    sessions = len(snap.get("sessions") or []) if isinstance(snap.get("sessions"), list) else 0
+    sessions = _count_sessions(snap)
 
     entry = {"name": name, "url": url, "token": token,
              "certPath": cert_setting_path(cert_file, REPO_ROOT)}
