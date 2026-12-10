@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import getpass
+import hashlib
 import json
 import logging
 import os
 import re
 import signal
+import socket
 import ssl
 import sys
 import threading
@@ -17,18 +20,38 @@ from pathlib import Path
 from typing import Any
 
 from agent.config import REPO_ROOT, Config, ConfigError, load_config, load_peers_file
+from agent.pairing import (
+    FIREWALL_RULE_NAME,
+    PROBE_TIMEOUT_SECONDS,
+    PairCodeError,
+    add_peer_entry,
+    cert_fingerprint,
+    cert_setting_path,
+    clean_peer_name,
+    decode_pair_code,
+    encode_pair_code,
+    firewall_rule_present,
+    hub_config_target,
+    peer_cert_file_name,
+    probe_peer_cert,
+    split_peer_url,
+    valid_peer_name,
+)
 from agent.server import (
+    EXAMPLE_LAN_TOKEN,
     EXAMPLE_PAIRING_TOKEN,
     AgentCore,
     AgentServer,
     LanSetupError,
     build_providers,
+    ensure_lan_certs,
     resolve_cert_paths,
     resolve_lan_token,
     resolve_loopback_token,
     token_problem,
 )
-from agent.peers import PeerHub, PeerSetupError
+from agent.config import _validate_peer_url
+from agent.peers import PeerClient, PeerHub, PeerSetupError
 from agent.server import detect_lan_address
 from agent.store import Store, rfc3339
 
@@ -245,6 +268,139 @@ def cmd_peer_info(cfg: Config) -> int:
     return 0
 
 
+def _on_windows() -> bool:
+    return os.name == "nt"
+
+
+def cmd_pair_code(cfg: Config, name_arg: str | None) -> int:
+    """Peer side of two-command pairing: print one code the hub pastes in add-peer.
+
+    The code holds this PC's LAN token, so this is the only place the token
+    is printed (inside the code). Read-only apart from creating the cert if missing.
+    """
+    token = resolve_lan_token(cfg)
+    if not cfg.lan.get("enabled") or token_problem(token, EXAMPLE_LAN_TOKEN):
+        print("LAN is off or has no valid LAN token: run scripts\\Enable-Wifi.ps1 first.",
+              file=sys.stderr)
+        return 1
+    cert_setting = str(cfg.lan.get("certPath") or "certs/lan.pem")
+    pair = ensure_lan_certs(cert_setting)
+    if isinstance(pair, str):
+        print(pair, file=sys.stderr)
+        return 1
+    try:
+        pem = pair[0].read_text(encoding="ascii")
+    except (OSError, ValueError):
+        pem = ""
+    if "BEGIN CERTIFICATE" not in pem:
+        print("cannot read this PC's certificate file", file=sys.stderr)
+        return 1
+    ip = str(cfg.lan.get("address") or "") or detect_lan_address()
+    if not ip:
+        print("cannot find this PC's LAN address (set lan.address in config.json)",
+              file=sys.stderr)
+        return 1
+    url = f"https://{ip}:{cfg.port}"
+    try:
+        _validate_peer_url(url, "lan")
+    except ConfigError:
+        print("this PC's LAN address is not a valid host (set lan.address in config.json)",
+              file=sys.stderr)
+        return 1
+    name = name_arg if name_arg is not None else clean_peer_name(socket.gethostname())
+    if not valid_peer_name(name):
+        print("--name must be 1-32 letters, digits, '-', '_' or '.', starting with a letter or digit",
+              file=sys.stderr)
+        return 2
+    code = encode_pair_code(name=name, url=url, token=token.strip(),
+                            fp=cert_fingerprint(pem))
+    print("Pair code (paste it into `py -m agent add-peer` on the hub PC):")
+    print(code)
+    print("This code contains this PC's LAN token. Treat it like a password: "
+          "paste it only into add-peer on your hub PC, then clear it.")
+    if _on_windows() and not firewall_rule_present(FIREWALL_RULE_NAME):
+        print("Firewall rule not found: the hub cannot reach this PC until you run "
+              "scripts\\Enable-Wifi.ps1 here (it prints the rule command).")
+    return 0
+
+
+def cmd_add_peer(cfg: Config, code_arg: str | None) -> int:
+    """Hub side: check a pair code, pin the peer's cert, verify its snapshot, save it.
+
+    Nothing is written to the config unless the pin and the snapshot both pass.
+    Never prints the token.
+    """
+    raw = code_arg if code_arg is not None else getpass.getpass("Paste the pair code: ")
+    try:
+        fields = decode_pair_code(raw)
+    except PairCodeError as exc:
+        print(f"pair code error: {exc}", file=sys.stderr)
+        return 2
+    name, url, token, fp = fields["name"], fields["url"], fields["token"], fields["fp"]
+    host, port = split_peer_url(url)
+
+    own_ip = str(cfg.lan.get("address") or "") or detect_lan_address()
+    if own_ip and host.lower() == own_ip.lower() and port == cfg.port:
+        print("that is this PC's own LAN URL; a PC cannot be its own peer. Not added.",
+              file=sys.stderr)
+        return 1
+
+    try:
+        der = probe_peer_cert(host, port, PROBE_TIMEOUT_SECONDS)
+    except (OSError, HTTPException, ValueError):
+        print(f"cannot reach {url} within {int(PROBE_TIMEOUT_SECONDS)} s: check that the "
+              "peer's agent is running and its firewall allows the port "
+              "(scripts\\Enable-Wifi.ps1 on that PC). Not added.", file=sys.stderr)
+        return 1
+    if hashlib.sha256(der).hexdigest() != fp:
+        print("certificate does not match the pair code; not added", file=sys.stderr)
+        return 1
+
+    cert_path, _key = resolve_cert_paths(str(cfg.lan.get("certPath") or "certs/lan.pem"))
+    cert_file = cert_path.parent / peer_cert_file_name(name)
+    # Staged next to the final name: the pin is read from it, and it only
+    # replaces the real cert file once the snapshot check has passed.
+    staged = cert_file.with_name(cert_file.name + ".staged")
+    cert_file.parent.mkdir(parents=True, exist_ok=True)
+    staged.write_text(ssl.DER_cert_to_PEM_cert(der), encoding="ascii")
+    spec = {"name": name, "url": url, "token": token, "certPath": str(staged)}
+    try:
+        snap = PeerClient(spec).fetch()
+    except PeerSetupError as exc:
+        staged.unlink(missing_ok=True)
+        print(f"{exc}; not added", file=sys.stderr)
+        return 1
+    except OSError as exc:
+        staged.unlink(missing_ok=True)
+        detail = str(exc)
+        if detail.startswith("HTTP "):
+            print(f"peer answered {detail} to its snapshot request; not added", file=sys.stderr)
+        else:
+            print(f"cannot read the peer's snapshot from {url}; not added", file=sys.stderr)
+        return 1
+    except (ValueError, HTTPException):
+        staged.unlink(missing_ok=True)
+        print("peer's snapshot reply was not valid; not added", file=sys.stderr)
+        return 1
+    os.replace(staged, cert_file)
+    sessions = len(snap.get("sessions") or []) if isinstance(snap.get("sessions"), list) else 0
+
+    entry = {"name": name, "url": url, "token": token,
+             "certPath": cert_setting_path(cert_file, REPO_ROOT)}
+    target, seed = hub_config_target(cfg.path, REPO_ROOT)
+    try:
+        add_peer_entry(target=target, seed=seed, entry=entry)
+    except ConfigError as exc:
+        print(f"peer not added: {exc}", file=sys.stderr)
+        return 1
+    except OSError:
+        print("could not write the config file; peer not added", file=sys.stderr)
+        return 1
+    print(f"Added peer {name} ({url}, {sessions} sessions now). "
+          "Restart this agent to show it on the dock.")
+    return 0
+
+
 def cmd_once(cfg: Config, port: int, *, demo: bool = False,
              scene: str = "default", demo_host: str | None = None) -> int:  # noqa: ARG001 - port for symmetry
     if demo:
@@ -391,9 +547,22 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--peers", metavar="PATH", default=None,
                         help="hub peers from a JSON file (same shape as config "
                              "`peers`); replaces the config's peers when given")
-    parser.add_argument("command", nargs="?", choices=("peer-info",), default=None,
-                        help="peer-info: print this PC's LAN URL and cert path for a hub")
+    parser.add_argument("command", nargs="?",
+                        choices=("peer-info", "pair-code", "add-peer"), default=None,
+                        help="peer-info: this PC's LAN URL and cert path; pair-code: "
+                             "print a pair code for a hub (peer PC); add-peer: paste a "
+                             "pair code and add that peer (hub PC)")
+    parser.add_argument("code", nargs="?", default=None,
+                        help="add-peer only: the pair code (omit to be prompted, "
+                             "so it stays out of shell history)")
+    parser.add_argument("--name", metavar="NAME", default=None,
+                        help="pair-code only: peer name shown on the hub "
+                             "(default: this PC's hostname, cleaned)")
     args = parser.parse_args(argv)
+    if args.code is not None and args.command != "add-peer":
+        parser.error("a pair code argument is only valid with add-peer")
+    if args.name is not None and args.command != "pair-code":
+        parser.error("--name is only valid with pair-code")
     if args.demo_host is not None and not DEMO_HOST_RE.match(args.demo_host):
         print("--demo-host must be 1-32 letters, digits or '-'", file=sys.stderr)
         return 2
@@ -416,6 +585,10 @@ def main(argv: list[str] | None = None) -> int:
             return 1
     if args.command == "peer-info":
         return cmd_peer_info(cfg)
+    if args.command == "pair-code":
+        return cmd_pair_code(cfg, args.name)
+    if args.command == "add-peer":
+        return cmd_add_peer(cfg, args.code)
     port = int(args.port) if args.port else cfg.port
     demo = bool(args.demo or args.demo_scene or args.demo_host)
     scene = args.demo_scene or "default"

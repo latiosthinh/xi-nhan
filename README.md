@@ -197,16 +197,58 @@ is a **peer**. The hub pulls every peer's sessions over the LAN and shows them
 on the same dock, grouped by PC. Each peer keeps its own `~/.claude` and
 `~/.codex`; nothing is copied between PCs.
 
+### Pair a PC in two commands
+
 1. **Install the agent on each PC** (same install steps as above, with LAN turned on:
-   `lan.enabled: true` and a LAN token).
-2. **On each peer, run `py -m agent peer-info`.** It prints the PC's LAN URL
+   `lan.enabled: true` and a LAN token). On each peer, run `scripts\Enable-Wifi.ps1`
+   once so the firewall rule for the LAN port exists.
+2. **On the peer PC**, run:
+
+   ```
+   py -m agent pair-code
+   ```
+
+   It prints one pair code. Add `--name LAPTOP` to choose the name the hub shows
+   for this PC; by default it uses the PC's hostname, cleaned to letters, digits,
+   `-`, `_` and `.`.
+3. **On the hub PC**, run:
+
+   ```
+   py -m agent add-peer
+   ```
+
+   and paste the code at the prompt. The hub checks the code's fingerprint against
+   the peer's certificate, asks the peer for its sessions, and only then saves the
+   peer to `config.json`. If a check fails, nothing is saved.
+4. **Restart the hub agent.** The dock shows one project tile per PC for a
+   repo that exists on two PCs, a `on <PC>` caption on each session, and a
+   `2 PCs` label in the panel header. A peer that stops answering for 30 s
+   is dimmed as `1 of 2 PCs online`, and its sessions leave the dock.
+
+Notes on the pair code:
+
+- **The code holds the peer's LAN token. Treat it like a password.** Paste it
+  only into `add-peer` on your hub PC, then clear it from the screen. Anyone who
+  has the code can use that PC's LAN token.
+- `add-peer` prompts for the code so it stays out of shell history. You can also
+  pass it as an argument (`py -m agent add-peer <code>`).
+- If the peer's LAN token or certificate changes, run `pair-code` on the peer again
+  and `add-peer` on the hub again. Adding a peer with an existing name replaces it.
+- The hub reaches a peer only at the URL in the code, and trusts only that peer's
+  certificate (the pin). Peers never reach each other.
+
+### Advanced / manual setup
+
+Use this when you cannot paste a code, for example when the two PCs cannot
+run the commands together. It does the same thing by hand.
+
+1. On each peer, run `py -m agent peer-info`. It prints the PC's LAN URL
    (`https://<LAN IP>:<port>`) and the path of its public certificate. It never
    prints the token.
-3. **Copy the peer's public certificate file to the hub** (the `certs/lan.pem`
-   path that `peer-info` printed). Put it in the hub's `certs/` folder under a
+2. Copy the peer's public certificate file to the hub's `certs/` folder under a
    name you choose, for example `certs/peer-laptop.pem`. Copy only the `.pem`
    certificate. Never copy a `.key` file.
-4. **On the hub, add a `peers` entry** to `config.json`:
+3. On the hub, add a `peers` entry to `config.json`:
 
    ```json
    "peers": [
@@ -223,10 +265,7 @@ on the same dock, grouped by PC. Each peer keeps its own `~/.claude` and
    the peer's LAN token, copied from that PC's config (`lan.token`, or
    `pairingToken` if `lan.token` is empty). Keep it secret: the agent redacts it
    in logs and config dumps.
-5. **Restart the hub agent.** The dock shows one project tile per PC for a
-   repo that exists on two PCs, a `on <PC>` caption on each session, and a
-   `2 PCs` label in the panel header. A peer that stops answering for 30 s
-   is dimmed as `1 of 2 PCs online`, and its sessions leave the dock.
+4. Restart the hub agent.
 
 You can keep the peer list in its own file instead of `config.json`:
 `py -m agent --peers <path-to-peers.json>` (run it as the hub; the file holds a
@@ -236,10 +275,8 @@ given. Keep that file out of git, since it holds the peer tokens.
 
 Notes:
 
-- The hub reaches a peer only at its configured URL, and trusts only that peer's
-  certificate (the pin). Peers never reach each other, and a hub's view is never
-  sent back as a peer's data.
-- A peer's open and end actions go through the hub. They reach the owning PC only.
+- A peer's open and end actions go through the hub, and reach the owning PC only.
+- A hub's view is never sent back to a peer as the peer's data.
 - Without `peers`, the agent behaves exactly as a single PC.
 
 ## Security model

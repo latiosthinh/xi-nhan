@@ -3,6 +3,12 @@
 All notable changes to XiNhan are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- Pair a peer PC in two commands: `py -m agent pair-code` on the peer prints a code, and `py -m agent add-peer` on the hub takes it at a prompt. The hub pins the peer's certificate from the code, checks the peer's snapshot, and only then saves the peer to `config.json`. The code holds the peer's LAN token, so treat it like a password. The manual `peers` setup stays available under "Advanced / manual setup" in the README.
+
 ## [0.2.0] - 2026-12-07
 
 ### Added
