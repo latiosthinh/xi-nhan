@@ -722,6 +722,11 @@ class AutostartTests(unittest.TestCase):
         self.assertIn("agent.out.log", content)
         self.assertIn("agent.err.log", content)
         self.assertIn("xperia-dock", content)
+        # cmd /c strips the first and last quote when the command starts with
+        # a quote, so the emitted command after "cmd /c " must be wrapped in
+        # one extra pair of quotes (VBS doubles each quote: 4 = two quotes).
+        self.assertIn('sh.Run("cmd /c """"%LOCALAPPDATA%', content)
+        self.assertIn('agent.err.log""""", 0, True)', content)
 
         # idempotent rerun: same content, no churn
         code, out, err = self._run("Install-Autostart.ps1")

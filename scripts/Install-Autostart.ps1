@@ -56,7 +56,7 @@ logDir = sh.ExpandEnvironmentStrings("%LOCALAPPDATA%") & "\xperia-dock"
 If Not fso.FolderExists(logDir) Then fso.CreateFolder logDir
 
 Do
-    code = sh.Run("cmd /c ""%LOCALAPPDATA%\Python\bin\python.exe"" -m agent >> """ & logDir & "\agent.out.log"" 2>> """ & logDir & "\agent.err.log""", 0, True)
+    code = sh.Run("cmd /c """"%LOCALAPPDATA%\Python\bin\python.exe"" -m agent >> """ & logDir & "\agent.out.log"" 2>> """ & logDir & "\agent.err.log""""", 0, True)
     Set f = fso.OpenTextFile(logDir & "\supervisor.log", 8, True)
     f.WriteLine IsoNow() & " agent exited code=" & code & ", restarting in 15 s"
     f.Close
