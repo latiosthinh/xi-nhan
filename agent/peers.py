@@ -240,12 +240,12 @@ class PeerHub:
 
     # -- routing ----------------------------------------------------------
     def forward(self, peer_name: str, action: str, session_id: str) -> tuple[int, dict[str, Any]] | None:
-        """Forward open/end to the owning peer.
+        """Forward open/end/new to the owning peer.
 
         None = unknown or offline peer, or a malformed id (caller answers
         session_gone). (503, {}) = the peer did not answer in time.
         """
-        if not _SESSION_ID_RE.match(session_id) or action not in ("open", "end"):
+        if not _SESSION_ID_RE.match(session_id) or action not in ("open", "end", "new"):
             return None
         peer = self._by_name.get(peer_name)
         if peer is None:

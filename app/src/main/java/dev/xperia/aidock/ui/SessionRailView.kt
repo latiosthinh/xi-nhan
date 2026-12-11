@@ -504,6 +504,52 @@ fun startedMinText(sessions: List<Session>, zone: java.time.ZoneId): String {
     return if (starts.isEmpty()) "—" else Format.hhmm(starts.min(), zone)
 }
 
+// ------------------------------------------------------ new-session dialog
+
+const val NEW_DIALOG_TITLE = "Start a new session?"
+const val NEW_DIALOG_CONFIRM = "Start"
+
+/** Sub-line: "<project> on <host>: opens Claude Code there and says hi." */
+fun newDialogSub(project: String, hostName: String?): String =
+    "$project on ${HomePresentation.hostLabel(hostName)}: opens Claude Code there and says hi."
+
+/**
+ * "Start a new session?" state machine: armed by a tap that found the session's
+ * Claude process gone, cancelled like [EndDialog] (outside tap, back, Cancel,
+ * or the rail binding another session). [onConfirm] closes it and returns the
+ * target to start a session for.
+ */
+class NewSessionDialog {
+
+    private var key: String? = null
+
+    /** The open tap on [sessionKey] found no process: the dialog opens for it. */
+    fun onTap(sessionKey: String) {
+        key = sessionKey
+    }
+
+    /** Outside tap / system back / Cancel. */
+    fun onCancel() {
+        key = null
+    }
+
+    /** The rail now shows other sessions: the dialog survives only while its target is still listed. */
+    fun onBind(sessionKey: String?) {
+        if (sessionKey != key) onCancel()
+    }
+
+    fun isOpen(): Boolean = key != null
+
+    fun target(): String? = key
+
+    /** "Start" tapped: close and hand back the session to start. */
+    fun onConfirm(): String? {
+        val k = key
+        key = null
+        return k
+    }
+}
+
 // ------------------------------------------------------------- G8 end dialog
 
 /** Title: "End this session on DESK-PC?" with the real host name when known. */
@@ -1715,6 +1761,10 @@ class EndDialogView @JvmOverloads constructor(
 
     private val titleText = TextView(context)
     private val subText = TextView(context)
+    private val bodyText = TextView(context)
+    private val confirmText = TextView(context)
+    private val iconCircle = FrameLayout(context)
+    private val iconGlyph = GlyphView(context, GlyphView.Glyph.POWER)
 
     /** Cancel tap / tap outside the card (system back is handled by the host). */
     var onCancel: (() -> Unit)? = null
@@ -1737,16 +1787,11 @@ class EndDialogView @JvmOverloads constructor(
             setPadding(dp(16), dp(16), dp(16), dp(16))
         }
 
-        val iconCircle = FrameLayout(context).apply {
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Theme.RED_BG)
-            }
-            addView(
-                GlyphView(context, GlyphView.Glyph.POWER).apply { strokeColor = Theme.RED },
-                FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER),
-            )
+        iconCircle.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Theme.RED_BG)
         }
+        iconCircle.addView(iconGlyph, FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
         titleText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15f)
         titleText.setTextColor(Theme.TEXT)
         // Fix round 3: wrap to 2 lines — a real host name like
@@ -1783,13 +1828,12 @@ class EndDialogView @JvmOverloads constructor(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
         ))
 
-        val body = TextView(context).apply {
-            text = END_DIALOG_BODY
+        bodyText.apply {
             setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f)
             setTextColor(Theme.TEXT_X)
             setLineSpacing(0f, 1.35f)
         }
-        card.addView(body, LinearLayout.LayoutParams(
+        card.addView(bodyText, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
         ).apply { topMargin = dp(12) })
 
@@ -1806,8 +1850,7 @@ class EndDialogView @JvmOverloads constructor(
             }
             setOnClickListener { onCancel?.invoke() }
         }
-        val confirm = TextView(context).apply {
-            text = END_DIALOG_CONFIRM
+        val confirm = confirmText.apply {
             setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f)
             setTextColor(Theme.BG)
             gravity = Gravity.CENTER
@@ -1831,10 +1874,28 @@ class EndDialogView @JvmOverloads constructor(
         visibility = GONE
     }
 
-    /** Open for one session: title "End this session on <host>?", "<title> · <project>". */
-    fun show(title: String, sub: String) {
+    /**
+     * Open for one session: title "End this session on <host>?", "<title> · <project>".
+     * [body] null hides the body sentence; [danger] false uses the neutral accent
+     * (the "Start a new session" variant) instead of the red End styling.
+     */
+    fun show(
+        title: String,
+        sub: String,
+        body: String? = END_DIALOG_BODY,
+        confirm: String = END_DIALOG_CONFIRM,
+        danger: Boolean = true,
+    ) {
+        val accent = if (danger) Theme.RED else Theme.ACCENT
         Theme.setText(titleText, title)
         Theme.setText(subText, sub)
+        bodyText.visibility = if (body == null) GONE else VISIBLE
+        if (body != null) Theme.setText(bodyText, body)
+        Theme.setText(confirmText, confirm)
+        (confirmText.background as GradientDrawable).setColor(accent)
+        (iconCircle.background as GradientDrawable)
+            .setColor(if (danger) Theme.RED_BG else Theme.BTN_SURFACE)
+        iconGlyph.strokeColor = accent
         visibility = VISIBLE
     }
 

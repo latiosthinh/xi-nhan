@@ -340,6 +340,18 @@ object SessionPresentation {
         }
     }
 
+    /**
+     * Tile tap -> the session to show on the PC (rules 1-3): a session tile
+     * (inside a project) is its own target; a project tile is a target only
+     * when that project has exactly one session. 2+ sessions drill in instead
+     * (null). [sessions] are the live sessions the grid shows.
+     */
+    fun tapOpenTarget(level: GridLevel, tileKey: String, sessions: List<Session>): Session? =
+        when (level) {
+            is GridLevel.Project -> sessions.firstOrNull { it.opaqueId == tileKey }
+            GridLevel.Projects -> sessions.filter { projectKey(it) == tileKey }.singleOrNull()
+        }
+
     // --------------------------------------------------------- level + state
 
     /** C10 level: projects home is the root. */
@@ -1031,4 +1043,19 @@ object SessionPresentation {
 
     /** Red threshold for the limits table. */
     fun isRed(usedPercent: Double): Boolean = usedPercent >= 90
+}
+
+/**
+ * One PC action per tile per [windowMs] (the tap debounce for Show on PC): a
+ * second tap on the same key inside the window is ignored.
+ */
+class TapDebounce(private val windowMs: Long = 1500L) {
+    private val last = HashMap<String, Long>()
+
+    fun allow(key: String, nowMs: Long): Boolean {
+        val prev = last[key]
+        if (prev != null && nowMs - prev < windowMs) return false
+        last[key] = nowMs
+        return true
+    }
 }

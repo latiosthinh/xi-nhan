@@ -12,6 +12,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import dev.xperia.aidock.data.ApiClient
 import dev.xperia.aidock.data.LanTls
+import dev.xperia.aidock.data.NewResult
 import dev.xperia.aidock.data.OpenResult
 import dev.xperia.aidock.data.Session
 import dev.xperia.aidock.data.Settings
@@ -106,6 +107,27 @@ fun openResultText(project: String, result: OpenResult): String = when (result) 
 }
 
 /**
+ * Open reasons that mean the session's Claude process is gone, so the PC has
+ * nothing to show: the phone offers to start a new session there instead.
+ */
+val OPEN_NOT_RUNNING_REASONS = setOf("no_process", "window_gone")
+
+/** Result toast for "Start a new session" (C-new): the project started, or the reason. */
+fun newResultText(project: String, result: NewResult): String = when (result) {
+    is NewResult.Started ->
+        "Started a new session in ${result.project?.takeIf { it.isNotBlank() } ?: project}"
+    is NewResult.NotStarted -> when (result.reason) {
+        "no_folder" -> "That folder is gone on the PC"
+        "no_claude" -> "Claude isn't installed on the PC"
+        "too_soon" -> "Just started one, wait a moment"
+        "session_gone" -> "That session has ended"
+        "timeout" -> "The PC took too long to answer"
+        else -> "Couldn't start a new session on the PC"
+    }
+    is NewResult.Failed -> safeFailureText(result.reason)
+}
+
+/**
  * Open-call state machine (pure): one dispatch at a time, results for a
  * session the rail has moved on from are dropped, offline never dispatches,
  * and a lost response is never retried automatically (only a fresh tap can).
@@ -156,8 +178,17 @@ class OpenOnPc(
         gate.bind(session?.opaqueId)
     }
 
-    /** Tap handler. Blocked while offline or pending; never retries on its own. */
-    fun open(session: Session?, hostName: String?, offline: Boolean) {
+    /**
+     * Tap handler. Blocked while offline or pending; never retries on its own.
+     * [onNotRunning] runs (after the toast) when the PC reports the session's
+     * Claude process is gone ([OPEN_NOT_RUNNING_REASONS]).
+     */
+    fun open(
+        session: Session?,
+        hostName: String?,
+        offline: Boolean,
+        onNotRunning: (() -> Unit)? = null,
+    ) {
         val s = session ?: return
         val ticket = gate.begin(s.opaqueId, offline)
         if (ticket == 0) return
@@ -165,7 +196,34 @@ class OpenOnPc(
         val title = SessionPresentation.titleFor(s)
         toast.show(showingText(project, title, hostName))
         api.openSession(s.opaqueId) { result ->
-            if (gate.end(ticket, s.opaqueId)) toast.show(openResultText(project, result))
+            if (!gate.end(ticket, s.opaqueId)) return@openSession
+            toast.show(openResultText(project, result))
+            val gone = result is OpenResult.NotFocused && result.reason in OPEN_NOT_RUNNING_REASONS
+            if (gone) onNotRunning?.invoke()
+        }
+    }
+}
+
+/**
+ * "Start a new session" flow: one `POST /v1/sessions/{opaqueId}/new` per
+ * confirm, sandwiched in toasts ("Starting …", then the outcome). Same gate and
+ * transport rules as [OpenOnPc]: offline never dispatches, nothing retries.
+ */
+class NewOnPc(
+    private val api: ApiClient,
+    private val toast: ToastView,
+) {
+    private val gate = OpenCallGate()
+
+    /** Confirm handler. Blocked while offline or pending. */
+    fun start(session: Session?, hostName: String?, offline: Boolean) {
+        val s = session ?: return
+        val ticket = gate.begin(s.opaqueId, offline)
+        if (ticket == 0) return
+        val project = SessionPresentation.projectFolder(s.project).ifEmpty { "—" }
+        toast.show("Starting a new session in $project on ${hostLabel(hostName)}")
+        api.newSession(s.opaqueId) { result ->
+            if (gate.end(ticket, s.opaqueId)) toast.show(newResultText(project, result))
         }
     }
 }

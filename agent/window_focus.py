@@ -1063,3 +1063,59 @@ class _Win32Probe:
             return bool(self._k32.TerminateProcess(handle, 1))
         finally:
             self._k32.CloseHandle(handle)
+
+
+# ---------------------------------------------------------------------------
+# wake the display (open / new): a sleeping monitor turns on, nothing raises
+# ---------------------------------------------------------------------------
+
+_ES_CONTINUOUS = 0x80000000
+_ES_DISPLAY_REQUIRED = 0x00000002
+_INPUT_MOUSE = 0
+_MOUSEEVENTF_MOVE = 0x0001
+
+
+class _MOUSEINPUT(ctypes.Structure):
+    _fields_ = [
+        ("dx", wintypes.LONG),
+        ("dy", wintypes.LONG),
+        ("mouseData", wintypes.DWORD),
+        ("dwFlags", wintypes.DWORD),
+        ("time", wintypes.DWORD),
+        ("dwExtraInfo", ctypes.c_size_t),
+    ]
+
+
+class _INPUT(ctypes.Structure):
+    class _U(ctypes.Union):
+        _fields_ = [("mi", _MOUSEINPUT)]
+
+    _anonymous_ = ("u",)
+    _fields_ = [("type", wintypes.DWORD), ("u", _U)]
+
+
+def _send_mouse_move(dx: int) -> None:
+    inp = _INPUT()
+    inp.type = _INPUT_MOUSE
+    inp.mi.dx = dx
+    inp.mi.dy = 0
+    inp.mi.dwFlags = _MOUSEEVENTF_MOVE
+    ctypes.windll.user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(_INPUT))
+
+
+def wake_display() -> None:
+    """Ask Windows for the display and nudge the pointer by 0, +1, -1 px.
+
+    Windows only; a no-op elsewhere. Never raises: a locked PC simply shows
+    the lock screen, and any API failure is swallowed.
+    """
+    if sys.platform != "win32":
+        return
+    try:
+        ctypes.windll.kernel32.SetThreadExecutionState(
+            _ES_CONTINUOUS | _ES_DISPLAY_REQUIRED)
+        _send_mouse_move(0)
+        _send_mouse_move(1)
+        _send_mouse_move(-1)
+    except Exception:  # noqa: BLE001 - waking must never fail the request
+        return

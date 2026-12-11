@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Tap a session tile (or a project with one session) to show it on the PC and wake the screen; when its Claude process is gone, offer to start a new session there (`POST /v1/sessions/{id}/new`).
 - Pair a peer PC in two commands: `py -m agent pair-code` on the peer prints a code, and `py -m agent add-peer` on the hub takes it at a prompt. The hub pins the peer's certificate from the code, checks the peer's snapshot, and only then saves the peer to `config.json`. The code holds the peer's LAN token, so treat it like a password. The manual `peers` setup stays available under "Advanced / manual setup" in the README.
 
 ### Fixed

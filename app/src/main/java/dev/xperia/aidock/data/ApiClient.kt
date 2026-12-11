@@ -49,6 +49,38 @@ sealed class OpenResult {
     data class Failed(val reason: String) : OpenResult()
 }
 
+/** `POST /v1/sessions/{opaqueId}/new` outcome (contract/v1.md). */
+sealed class NewResult {
+    /** `started: true`; [project] is the project the new session runs in. */
+    data class Started(val project: String?) : NewResult()
+
+    /** `started: false` — [reason] is the bounded code (null when absent, demo). */
+    data class NotStarted(val reason: String?) : NewResult()
+
+    /** Transport/HTTP failure; [reason] human-readable and safe to show. */
+    data class Failed(val reason: String) : NewResult()
+}
+
+/** Non-200/409 `new` response: `{"started": false, "reason": ...}` or `PC error (<code>)`. */
+fun newErrorResult(code: Int, body: String): NewResult {
+    val o = runCatching { JSONObject(body) }.getOrNull()
+    if (o != null && !o.optBoolean("started", true)) {
+        val reason = o.optString("reason").takeIf { it.isNotBlank() }
+        if (reason != null) return NewResult.NotStarted(reason)
+    }
+    return NewResult.Failed("PC error ($code)")
+}
+
+/** A 200 `new` body: `{"started": true, "project": ...}`; anything else is not started. */
+fun parseNewResult(body: String): NewResult {
+    val o = JSONObject(body)
+    return if (o.optBoolean("started", false)) {
+        NewResult.Started(o.optString("project").takeIf { it.isNotBlank() })
+    } else {
+        NewResult.NotStarted(o.optString("reason").takeIf { it.isNotBlank() })
+    }
+}
+
 /**
  * F5: non-200 open response. The agent's error bodies are
  * `{"focused": false, "reason": "<code>"}` (404 session_gone, 409 window
@@ -323,6 +355,57 @@ class ApiClient private constructor(
         } else {
             OpenResult.NotFocused(o.optString("reason").takeIf { it.isNotBlank() })
         }
+    }
+
+    /**
+     * `POST /v1/sessions/{opaqueId}/new` (contract/v1.md): start a new Claude
+     * Code session at the session's own folder on the PC. Same transport as
+     * [openSession]: empty body, bearer auth, USB-first endpoints, a lost
+     * response is never retried. [onDone] runs on the main thread once.
+     */
+    fun newSession(opaqueId: String, onDone: (NewResult) -> Unit) {
+        httpExecutor.execute {
+            val result = tryNewSession(opaqueId)
+            mainHandler.post { onDone(result) }
+        }
+    }
+
+    private fun tryNewSession(opaqueId: String): NewResult {
+        var failure: NewResult = NewResult.Failed("Couldn't reach the PC")
+        var sawAuthError = false
+        val path = URLEncoder.encode(opaqueId, "UTF-8").replace("+", "%20")
+        for ((base, _) in endpoints()) {
+            val conn = try {
+                openPost("$base/v1/sessions/$path/new").also { applyLanTls(it, base) }
+            } catch (e: Exception) {
+                if (preSendFailure(e)) continue
+                return NewResult.Failed("Couldn't reach the PC")
+            }
+            try {
+                val code = conn.responseCode
+                val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                    ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                runCatching { conn.disconnect() }
+                when {
+                    code == 200 ->
+                        return runCatching { parseNewResult(body) }
+                            .getOrElse { NewResult.Failed("Bad response") }
+                    code == 401 -> {
+                        sawAuthError = true
+                        continue
+                    }
+                    else -> {
+                        failure = newErrorResult(code, body)
+                        continue
+                    }
+                }
+            } catch (e: Exception) {
+                runCatching { conn.disconnect() }
+                if (preSendFailure(e)) continue
+                return NewResult.Failed("Couldn't reach the PC")
+            }
+        }
+        return if (sawAuthError) NewResult.Failed("Not authorized") else failure
     }
 
     // ---------------------------------------------------------------- snapshot

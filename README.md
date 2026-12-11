@@ -68,6 +68,7 @@ https://github.com/user-attachments/assets/a24b83af-10a7-400e-adf1-6180a7f68ef3
 - Details / Agents / Tasks panel per session (model, tokens, context, cost, current tool)
 - Usage limits band and table for Claude and Codex (5-hour + weekly windows, reset times, outlook)
 - Show on PC / End on PC — focus the session’s window on your PC, or end the session
+- Tap a session (or a project with one session) to wake the PC and show it; if its Claude process is gone, tap **Start** to open a new session there
 - USB first (`adb reverse`), automatic Wi-Fi fallback over LAN
 - Pinned TLS with a self-signed cert and a bearer token on every request
 - Offline cache — the dock keeps the last snapshot when the PC is unreachable

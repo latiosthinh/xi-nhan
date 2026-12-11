@@ -17,6 +17,7 @@ import shutil
 import socket
 import ssl
 import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -70,7 +71,16 @@ END_TIMEOUT_SECONDS = 15.0
 _END_PATH_RE = re.compile(r"^/v1/sessions/(?P<id>[^/]+)/end$")
 # Hub routing of a peer's session (`p~<peerName>~<id>`), hub only.
 _PEER_ROUTE_RE = re.compile(
-    r"^/v1/sessions/p~(?P<peer>[^~/]+)~(?P<id>[^/~]+)/(?P<action>open|end)$")
+    r"^/v1/sessions/p~(?P<peer>[^~/]+)~(?P<id>[^/~]+)/(?P<action>open|end|new)$")
+
+# POST /v1/sessions/{opaqueId}/new (contract v1): start a new Claude Code
+# session at the session's own cwd with the fixed first prompt. Same auth and
+# peer rules as /open; at most one per session per NEW_RATE_SECONDS.
+NEW_RATE_SECONDS = 10.0
+_NEW_PATH_RE = re.compile(r"^/v1/sessions/(?P<id>[^/]+)/new$")
+_NEW_PROMPT = "hi"
+_new_lock = threading.Lock()
+_new_last: dict[str, float] = {}
 _END_REASONS = frozenset(
     {"no_process", "ambiguous_window", "desktop_app_session", "host_process",
      "timeout"})
@@ -91,6 +101,52 @@ def _end_failure_message(reason: str, project: str) -> str:
         who = str(project or "").strip() or "the session"
         return f"Couldn't match {who}'s process safely; end it on the PC"
     return _END_MESSAGES.get(reason, "")
+
+def _new_session_argv(cwd: str) -> list[str] | None:
+    """Argv that opens a visible terminal at `cwd` running `claude hi`.
+
+    Windows Terminal when `wt.exe` is on PATH; otherwise cmd.exe. cmd reparses
+    its command line, so a cwd with a quote or a cmd metacharacter is refused
+    on that fallback path only (None).
+    """
+    wt = shutil.which("wt.exe")
+    if wt:
+        return [wt, "-d", cwd, "claude", _NEW_PROMPT]
+    if any(ch in cwd for ch in '"&|<>^%'):
+        return None
+    return ["cmd.exe", "/c", "start", "", "/D", cwd,
+            "cmd.exe", "/k", "claude", _NEW_PROMPT]
+
+
+def _launch_detached(argv: list[str], cwd: str) -> None:
+    """Start the terminal detached from the agent. Argument list, no shell."""
+    flags = 0
+    if sys.platform == "win32":
+        flags = (subprocess.CREATE_NEW_PROCESS_GROUP  # type: ignore[attr-defined]
+                 | subprocess.DETACHED_PROCESS)  # type: ignore[attr-defined]
+    subprocess.Popen(argv, cwd=cwd, close_fds=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, creationflags=flags)
+
+
+def _wake() -> None:
+    """Wake the PC display before /open or /new; a failure never fails the request."""
+    try:
+        from agent.window_focus import wake_display
+        wake_display()
+    except Exception:  # noqa: BLE001 - waking is best effort
+        log.info("wake outcome=error")
+
+
+def _new_rate_ok(raw_id: str, now: float) -> bool:
+    """True (and records `now`) when this session has no /new in the last window."""
+    with _new_lock:
+        last = _new_last.get(raw_id)
+        if last is not None and now - last < NEW_RATE_SECONDS:
+            return False
+        _new_last[raw_id] = now
+        return True
+
 
 def _other_sessions(store: Any, row: dict[str, Any]) -> list[dict[str, Any]]:
     """Same-cwd sibling sessions (excluding `row`) - safety input for /end (G1).
@@ -778,7 +834,7 @@ def make_handler(core: AgentCore, hub: EventHub, *, token: str,
                  end_timeout: float = END_TIMEOUT_SECONDS,
                  peers: PeerHub | None = None) -> type[BaseHTTPRequestHandler]:
     """Factory: token auth on every request (before route lookup on both
-    listeners); the LAN variant serves GET + POST /v1/sessions/{id}/{open,end}
+    listeners); the LAN variant serves GET + POST /v1/sessions/{id}/{open,end,new}
     only. With `peers` (hub) the default snapshot is the merged view and
     `p~` ids are forwarded; `?scope=local` always answers this PC only."""
 
@@ -849,7 +905,8 @@ def make_handler(core: AgentCore, hub: EventHub, *, token: str,
                 self._send_json(200, snap)
             elif path == "/v1/events":
                 self._handle_events()
-            elif _OPEN_PATH_RE.match(path) or _END_PATH_RE.match(path):
+            elif (_OPEN_PATH_RE.match(path) or _END_PATH_RE.match(path)
+                  or _NEW_PATH_RE.match(path)):
                 self._send_json(405, {"error": "method_not_allowed"})
             else:
                 self._send_json(404, {"error": "not_found"})
@@ -882,6 +939,10 @@ def make_handler(core: AgentCore, hub: EventHub, *, token: str,
             if m:
                 self._handle_end(m.group("id"))
                 return
+            m = _NEW_PATH_RE.match(path)
+            if m:
+                self._handle_new(m.group("id"))
+                return
             if path in ("/v1/snapshot", "/v1/events", "/v1/hooks/claude"):
                 self._send_json(405, {"error": "method_not_allowed"})
             else:
@@ -902,7 +963,8 @@ def make_handler(core: AgentCore, hub: EventHub, *, token: str,
             path = urlparse(self.path).path
             known = (path in ("/v1/snapshot", "/v1/events", "/v1/hooks/claude")
                      or _OPEN_PATH_RE.match(path)
-                     or _END_PATH_RE.match(path))
+                     or _END_PATH_RE.match(path)
+                     or _NEW_PATH_RE.match(path))
             code = 405 if known else 404
             key = "method_not_allowed" if known else "not_found"
             self._send_json(code, {"error": key})
@@ -938,6 +1000,7 @@ def make_handler(core: AgentCore, hub: EventHub, *, token: str,
                 log.info("open id=%s host_type=- outcome=demo", raw_id)
                 self._send_json(200, {"demo": True, "focused": False})
                 return
+            _wake()
             if resolver is None:
                 from agent.window_focus import focus_session_window
                 fn: Callable[[dict[str, Any]], Any] = focus_session_window
@@ -969,6 +1032,64 @@ def make_handler(core: AgentCore, hub: EventHub, *, token: str,
                 reason = "no_process"
             log.info("open id=%s host_type=%s outcome=%s", raw_id, host_type, reason)
             self._send_json(409, {"focused": False, "reason": reason})
+
+        # -- new session on PC --------------------------------------------
+        def _handle_new(self, raw_id: str) -> None:
+            """POST /v1/sessions/{opaqueId}/new (empty body, contract v1).
+
+            Uses ONLY the server-known cwd of the session: no path, command or
+            prompt comes from the request. Launches Claude Code detached in a
+            new visible terminal with the fixed prompt.
+            """
+            if not _OPEN_ID_RE.match(raw_id):
+                log.info("new id=- outcome=not_found")
+                self._send_json(404, {"started": False, "reason": "session_gone"})
+                return
+            if self._body_present():
+                self._send_json(400, {"error": "bad_request",
+                                      "message": "body must be empty"})
+                return
+            with core.lock:
+                row = core.store.get_session("claude", raw_id)
+                fields = None if row is None else {
+                    "cwd": str(row.get("cwd") or ""),
+                    "project": str(row.get("project") or ""),
+                }
+            if fields is None:
+                log.info("new id=%s outcome=not_found", raw_id)
+                self._send_json(404, {"started": False, "reason": "session_gone"})
+                return
+            if core.demo:
+                log.info("new id=%s outcome=demo", raw_id)
+                self._send_json(200, {"demo": True, "started": False})
+                return
+            if not _new_rate_ok(raw_id, time.monotonic()):
+                log.info("new id=%s outcome=too_soon", raw_id)
+                self._send_json(409, {"started": False, "reason": "too_soon"})
+                return
+            _wake()
+            cwd = fields["cwd"]
+            if not cwd or not os.path.isdir(cwd):
+                log.info("new id=%s outcome=no_folder", raw_id)
+                self._send_json(409, {"started": False, "reason": "no_folder"})
+                return
+            if shutil.which("claude") is None:
+                log.info("new id=%s outcome=no_claude", raw_id)
+                self._send_json(409, {"started": False, "reason": "no_claude"})
+                return
+            argv = _new_session_argv(cwd)
+            if argv is None:
+                log.info("new id=%s outcome=no_folder", raw_id)
+                self._send_json(409, {"started": False, "reason": "no_folder"})
+                return
+            try:
+                _launch_detached(argv, cwd)
+            except Exception:
+                log.info("new id=%s outcome=error", raw_id)
+                self._send_json(500, {"error": "internal"})
+                return
+            log.info("new id=%s outcome=started", raw_id)
+            self._send_json(200, {"started": True, "project": fields["project"]})
 
         # -- end on PC ----------------------------------------------------
         def _detect_and_publish(self) -> None:
@@ -1085,6 +1206,8 @@ def make_handler(core: AgentCore, hub: EventHub, *, token: str,
                 log.info("%s peer route outcome=session_gone", action)
                 if action == "open":
                     self._send_json(404, {"focused": False, "reason": "session_gone"})
+                elif action == "new":
+                    self._send_json(404, {"started": False, "reason": "session_gone"})
                 else:
                     self._send_json(404, {"ended": False, "reason": "session_gone",
                                           "message": _END_MESSAGES["session_gone"]})
@@ -1094,6 +1217,8 @@ def make_handler(core: AgentCore, hub: EventHub, *, token: str,
                 log.info("%s peer route outcome=timeout", action)
                 if action == "open":
                     self._send_json(503, {"focused": False, "reason": "timeout"})
+                elif action == "new":
+                    self._send_json(503, {"started": False, "reason": "timeout"})
                 else:
                     self._send_json(503, {"ended": False, "reason": "timeout",
                                           "message": _END_MESSAGES["timeout"]})

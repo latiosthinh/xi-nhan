@@ -379,6 +379,8 @@ class HomeActivity : Activity(), ApiClient.Listener {
     private lateinit var openOnPc: OpenOnPc
     private lateinit var endOnPc: EndOnPc
     private lateinit var endDialogView: EndDialogView
+    private lateinit var newOnPc: NewOnPc
+    private lateinit var newSessionDialogView: EndDialogView
     private lateinit var burnIn: Theme.BurnInGuard
     private lateinit var hiddenExit: HiddenExit
     private lateinit var keepAlive: ChargingKeepAlive
@@ -461,6 +463,12 @@ class HomeActivity : Activity(), ApiClient.Listener {
 
     /** G8 modal end dialog (view + pure state machine). */
     private val endDialog = EndDialog()
+
+    /** "Start a new session?" dialog, offered when a Show on PC finds no process. */
+    private val newSessionDialog = NewSessionDialog()
+
+    /** One PC action per tile per 1.5 s (tile taps that show on the PC). */
+    private val tapDebounce = TapDebounce()
 
     /** Perf (U7): the grid/rail rebind coalescing gap (data binds only). */
     private val bindGate = BindGate(MIN_BIND_GAP_MS)
@@ -917,8 +925,22 @@ class HomeActivity : Activity(), ApiClient.Listener {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT,
             ),
         )
+        newSessionDialogView = EndDialogView(this).apply {
+            onCancel = {
+                newSessionDialog.onCancel()
+                hide()
+            }
+            onConfirm = { onNewSessionConfirmed() }
+        }
+        contentFrame.addView(
+            newSessionDialogView,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT,
+            ),
+        )
         api = ApiClient.get(this, settings)
         openOnPc = OpenOnPc(api, toast)
+        newOnPc = NewOnPc(api, toast)
         endOnPc = EndOnPc(this, settings, toast) { s -> onSessionEnded(s) }
 
         // ---- wiring
@@ -1029,6 +1051,11 @@ class HomeActivity : Activity(), ApiClient.Listener {
         if (endDialog.isOpen()) {
             endDialog.onCancel()
             endDialogView.hide()
+            return
+        }
+        if (newSessionDialog.isOpen()) {
+            newSessionDialog.onCancel()
+            newSessionDialogView.hide()
             return
         }
         // F2: back is navigation — never coalesced away.
@@ -1251,6 +1278,39 @@ class HomeActivity : Activity(), ApiClient.Listener {
         }
         showLimits = false
         renderNow()
+        showTileOnPc(tile)
+    }
+
+    /**
+     * Tile tap -> PC action (rules 1-3): a session tile, or a project tile with
+     * exactly one session, shows that session on the PC. A project with 2+
+     * sessions drills in and does nothing here. Debounced per session.
+     */
+    private fun showTileOnPc(tile: SessionPresentation.Tile) {
+        val s = SessionPresentation.tapOpenTarget(gridState.level, tile.key, boundSessions)
+            ?: return
+        if (!tapDebounce.allow(s.opaqueId, agentNowMs())) return
+        openOnPc.open(s, boundHostName, !isLive()) { showNewSessionDialog(s) }
+    }
+
+    /** The session's Claude process is gone on the PC: offer to start a new one there. */
+    private fun showNewSessionDialog(s: Session) {
+        newSessionDialog.onTap(s.opaqueId)
+        newSessionDialogView.show(
+            NEW_DIALOG_TITLE,
+            newDialogSub(SessionPresentation.projectFolder(s.project), boundHostName),
+            body = null,
+            confirm = NEW_DIALOG_CONFIRM,
+            danger = false,
+        )
+    }
+
+    /** "Start" in the new-session dialog: dispatch the new call (toasts cover the outcome). */
+    private fun onNewSessionConfirmed() {
+        val key = newSessionDialog.onConfirm()
+        newSessionDialogView.hide()
+        val s = key?.let { k -> boundSessions.firstOrNull { it.opaqueId == k } }
+        if (s != null) newOnPc.start(s, boundHostName, !isLive())
     }
 
     /**
@@ -1595,6 +1655,10 @@ class HomeActivity : Activity(), ApiClient.Listener {
         // G8: the modal dialog survives rebinds of its own session only.
         endDialog.onBind(boundEndTarget?.opaqueId)
         if (!endDialog.isOpen()) endDialogView.hide()
+        // The new-session dialog survives only while its session is still listed.
+        val newTarget = newSessionDialog.target()
+        newSessionDialog.onBind(newTarget?.takeIf { t -> boundSessions.any { it.opaqueId == t } })
+        if (!newSessionDialog.isOpen()) newSessionDialogView.hide()
         // F12: the tiles' setAnimation calls above queued the current screen's
         // sprites first — the rest of the atlas prewarm waits for the first
         // home frame ([prewarmAtlases]); a bounded give-up re-arms here.
