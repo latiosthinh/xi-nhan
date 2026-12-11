@@ -142,6 +142,8 @@ scripts\Enable-Wifi.ps1              # LAN config + certs + phone provisioning +
 scripts\Install-Autostart.ps1        # start the agent at logon
 ```
 
+Autostart uses a small supervisor, `XperiaDockAgent.vbs` in the Startup folder. If the agent stops, it starts again within about 15 s. To stop the agent and remove autostart, run `scripts\Uninstall-Autostart.ps1` (add `-WhatIf` to preview). `scripts\Install-Autostart.ps1 -Start` also starts it now.
+
 To remove everything from the phone: `scripts\Uninstall-Dock.ps1 -WhatIf`
 then the same without `-WhatIf`.
 
