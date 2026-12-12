@@ -340,24 +340,105 @@ object SessionPresentation {
         }
     }
 
-    /**
-     * Tile tap -> the session to show on the PC (rules 1-3): a session tile
-     * (inside a project) is its own target; a project tile is a target only
-     * when that project has exactly one session. 2+ sessions drill in instead
-     * (null). [sessions] are the live sessions the grid shows.
-     */
-    fun tapOpenTarget(level: GridLevel, tileKey: String, sessions: List<Session>): Session? =
-        when (level) {
-            is GridLevel.Project -> sessions.firstOrNull { it.opaqueId == tileKey }
-            GridLevel.Projects -> sessions.filter { projectKey(it) == tileKey }.singleOrNull()
-        }
+    // ------------------------------------------------------- sleeping groups
+
+    /** Key of the group tile that folds sleeping items (never a project or session key). */
+    const val SLEEPING_KEY = "\u0000sleeping"
+
+    /** A session sleeps by the creature's own rule: idle >= [IDLE_SLEEP_MS] or no activity time. */
+    fun isSleeping(s: Session, nowMs: Long): Boolean =
+        animationFor(s, false, nowMs) == "clawd-sleeping"
+
+    /** A project sleeps when ALL its sessions sleep. */
+    fun isSleepingGroup(g: ProjectGroup, nowMs: Long): Boolean =
+        g.sessions.all { isSleeping(it, nowMs) }
+
+    /** Sleeping projects that are not pinned (pinned projects are never folded). */
+    fun sleepingGroups(groups: List<ProjectGroup>, pinned: Set<String>, nowMs: Long): List<ProjectGroup> =
+        groups.filter { it.name !in pinned && isSleepingGroup(it, nowMs) }
 
     // --------------------------------------------------------- level + state
 
-    /** C10 level: projects home is the root. */
+    /**
+     * C10 level: projects home is the root. [SleepingProjects] lists the folded
+     * projects of the home level; [SleepingSessions] lists a project's folded
+     * sessions. Both are reached only by the group tile.
+     */
     sealed class GridLevel {
         object Projects : GridLevel()
         data class Project(val name: String) : GridLevel()
+        object SleepingProjects : GridLevel()
+        data class SleepingSessions(val name: String) : GridLevel()
+    }
+
+    /** True for the levels that list sessions (the project's Sessions level and its sleeping list). */
+    fun isSessionLevel(level: GridLevel): Boolean =
+        level is GridLevel.Project || level is GridLevel.SleepingSessions
+
+    /** The project a session level belongs to, or null on the home levels. */
+    fun sessionLevelProject(level: GridLevel): String? = when (level) {
+        is GridLevel.Project -> level.name
+        is GridLevel.SleepingSessions -> level.name
+        else -> null
+    }
+
+    /**
+     * What one level lists. [groups] (home levels) or [sessions] (session
+     * levels) are the tiles before the group tile; [groupTile] adds the
+     * sleeping group tile at the end with [groupCount] folded items.
+     * [projectSessions] is the whole project (session levels), for the header.
+     */
+    data class LevelItems(
+        val sessionItems: Boolean,
+        val groups: List<ProjectGroup>,
+        val sessions: List<Session>,
+        val groupTile: Boolean,
+        val groupCount: Int,
+        val projectSessions: List<Session>,
+    ) {
+        /** Tiles before the group tile. */
+        val rawCount: Int get() = if (sessionItems) sessions.size else groups.size
+
+        /** Every item the pager counts, the group tile included. */
+        val count: Int get() = rawCount + if (groupTile) 1 else 0
+    }
+
+    /**
+     * The items of [level]: Projects shows the awake projects (pinned ones
+     * included) and the group tile when a project sleeps; SleepingProjects
+     * lists the folded projects; a project shows its awake sessions and the
+     * group tile when one sleeps; SleepingSessions lists the folded sessions.
+     */
+    fun levelItems(level: GridLevel, ord: Ordering, pinned: Set<String>, nowMs: Long): LevelItems {
+        val sleepingCount: (List<ProjectGroup>) -> Int = { sleepingGroups(it, pinned, nowMs).size }
+        return when (level) {
+            GridLevel.Projects -> {
+                val awake = ord.groups.filter { it.name in pinned || !isSleepingGroup(it, nowMs) }
+                LevelItems(
+                    sessionItems = false,
+                    groups = pinFirst(awake, pinned),
+                    sessions = emptyList(),
+                    groupTile = sleepingCount(ord.groups) > 0,
+                    groupCount = sleepingCount(ord.groups),
+                    projectSessions = emptyList(),
+                )
+            }
+            GridLevel.SleepingProjects -> {
+                val folded = sleepingGroups(ord.groups, pinned, nowMs)
+                LevelItems(false, folded, emptyList(), false, folded.size, emptyList())
+            }
+            is GridLevel.Project, is GridLevel.SleepingSessions -> {
+                val name = sessionLevelProject(level).orEmpty()
+                val all = ord.sorted.filter { projectKey(it) == name }
+                val folded = all.filter { isSleeping(it, nowMs) }
+                if (level is GridLevel.SleepingSessions) {
+                    LevelItems(true, emptyList(), folded, false, 0, all)
+                } else {
+                    val awake = all.filter { !isSleeping(it, nowMs) }
+                    LevelItems(true, emptyList(), awake, folded.isNotEmpty(), folded.size, all)
+                }
+            }
+        }
     }
 
     /**
@@ -473,11 +554,31 @@ object SessionPresentation {
 
         /** "‹ Projects" / system back / hidden exit: true when a level was popped. */
         fun back(): Boolean {
-            if (level == GridLevel.Projects) return false
+            val target = when (val l = level) {
+                GridLevel.Projects -> return false
+                GridLevel.SleepingProjects -> GridLevel.Projects
+                is GridLevel.SleepingSessions -> GridLevel.Project(l.name)
+                is GridLevel.Project -> GridLevel.Projects
+            }
             closeActions()
-            level = GridLevel.Projects
+            level = target
             page = 0
             return true
+        }
+
+        /** The sleeping group tile on Projects: the folded projects list. */
+        fun openSleepingProjects() {
+            closeActions()
+            level = GridLevel.SleepingProjects
+            page = 0
+        }
+
+        /** The sleeping group tile on a project: that project's folded sessions. */
+        fun openSleepingSessions(name: String) {
+            closeActions()
+            selectedProject = name
+            level = GridLevel.SleepingSessions(name)
+            page = 0
         }
 
         /**
@@ -713,51 +814,65 @@ object SessionPresentation {
             val s = sorted(sessions, nowMs)
             Ordering(s, groupProjects(s))
         }
-        val sorted = ord.sorted
-        val projectLevel = level as? GridLevel.Project
-        val pool = if (projectLevel != null) {
-            sorted.filter { projectKey(it) == projectLevel.name }
-        } else {
-            sorted
-        }
-        val groups = if (projectLevel != null) {
-            emptyList()
-        } else {
-            pinFirst(ord.groups, pinned)
-        }
-        val itemCount = if (projectLevel != null) pool.size else groups.size
+        val items = levelItems(level, ord, pinned, nowMs)
+        val sessionItems = items.sessionItems
         val plan = pagePlan(
-            itemCount,
+            items.count,
             page,
             GRID_SLOTS,
-            if (projectLevel != null) "sessions" else "projects",
+            if (sessionItems) "sessions" else "projects",
         )
         // F2: format ONLY the visible slice (was: every tile, then subList).
-        val tiles: List<Tile> = if (projectLevel != null) {
-            (plan.from until plan.from + plan.count).map {
-                sessionTile(pool[it], selectedId, nowMs, zone)
+        val tiles: List<Tile> = (plan.from until plan.from + plan.count).map { i ->
+            when {
+                i >= items.rawCount -> sleepingTile(items)
+                // G8: [selectedId] is the selected PROJECT name at the home level
+                // (a project tile tap selects only; it never opens the level).
+                sessionItems -> sessionTile(items.sessions[i], selectedId, nowMs, zone)
+                else -> projectTile(items.groups[i], selectedId, pinned, actionsFor, nowMs, zone)
             }
-        } else {
-            // G8: [selectedId] is the selected PROJECT name at the home level
-            // (a project tile tap selects only; it never opens the level).
-            (plan.from until plan.from + plan.count).map {
-                projectTile(groups[it], selectedId, pinned, actionsFor, nowMs, zone)
-            }
+        }
+        val project = items.projectSessions
+        val header = when (level) {
+            GridLevel.SleepingProjects -> "Sleeping projects"
+            else -> project.firstOrNull()?.let { projectFolder(it.project) }.orEmpty()
         }
         return GridModel(
             level = level,
             tiles = tiles,
             pager = plan.pager,
-            projectName = projectLevel?.name ?: "",
-            projectSummary = if (projectLevel != null) {
-                projectSummary(pool, nowMs, withCount = false)
-            } else {
-                ""
+            projectName = sessionLevelProject(level) ?: "",
+            projectSummary = when (level) {
+                GridLevel.SleepingProjects -> countLine(items.groupCount, "project")
+                else -> if (sessionItems) projectSummary(project, nowMs, withCount = false) else ""
             },
-            itemCount = itemCount,
+            itemCount = items.count,
             dimmed = offline,
-            projectLabel = pool.firstOrNull()?.let { projectFolder(it.project) }.orEmpty(),
-            projectHost = pool.firstOrNull()?.host,
+            projectLabel = header,
+            projectHost = if (sessionItems) project.firstOrNull()?.host else null,
+        )
+    }
+
+    /** "1 project" / "3 projects". */
+    private fun countLine(n: Int, noun: String): String =
+        "$n ${if (n == 1) noun else noun + "s"}"
+
+    /**
+     * The sleeping group tile: moon glyph (the idle chip), "Sleeping", the
+     * count line, and the sleeping creature. Never selected, never a PC action.
+     */
+    private fun sleepingTile(items: LevelItems): Tile {
+        val n = items.groupCount
+        val line = if (items.sessionItems) countLine(n, "session") else countLine(n, "project")
+        return Tile(
+            key = SLEEPING_KEY,
+            title = "Sleeping",
+            chips = listOf(stateChip(SessionState.IDLE)),
+            anim = "clawd-sleeping",
+            selected = false,
+            pinned = false,
+            label = "Show sleeping ${if (items.sessionItems) "sessions" else "projects"}, $line",
+            activity = line,
         )
     }
 
@@ -1043,19 +1158,4 @@ object SessionPresentation {
 
     /** Red threshold for the limits table. */
     fun isRed(usedPercent: Double): Boolean = usedPercent >= 90
-}
-
-/**
- * One PC action per tile per [windowMs] (the tap debounce for Show on PC): a
- * second tap on the same key inside the window is ignored.
- */
-class TapDebounce(private val windowMs: Long = 1500L) {
-    private val last = HashMap<String, Long>()
-
-    fun allow(key: String, nowMs: Long): Boolean {
-        val prev = last[key]
-        if (prev != null && nowMs - prev < windowMs) return false
-        last[key] = nowMs
-        return true
-    }
 }

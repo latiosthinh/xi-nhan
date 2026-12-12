@@ -17,6 +17,9 @@ class MultiPcTest {
 
     private val nowMs = 1_800_000_000_000L
 
+    /** Seconds after the helper sessions' last activity (2026-12-07T10:00:00Z): awake. */
+    private val activeNowMs = java.time.Instant.parse("2026-12-07T10:00:30Z").toEpochMilli()
+
     private fun session(id: String, project: String, host: String? = null, state: SessionState = SessionState.WORKING) =
         Session(
             opaqueId = id,
@@ -129,7 +132,7 @@ class MultiPcTest {
             sessions = sessions,
             level = GridLevel.Project("LAPTOP/nebula"),
             page = 0,
-            nowMs = nowMs,
+            nowMs = activeNowMs, // sessions are fresh here, not sleeping
         )
         assertEquals(1, model.itemCount)
         assertEquals("nebula", model.projectLabel)
@@ -143,7 +146,7 @@ class MultiPcTest {
             sessions = listOf(session("a", "/w/nebula")),
             level = GridLevel.Projects,
             page = 0,
-            nowMs = nowMs,
+            nowMs = activeNowMs, // the session is fresh here, not sleeping
         )
         val tile = model.tiles.single()
         assertEquals("", tile.host)

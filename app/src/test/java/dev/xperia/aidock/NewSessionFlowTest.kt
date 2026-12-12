@@ -1,77 +1,25 @@
 package dev.xperia.aidock
 
 import dev.xperia.aidock.data.NewResult
-import dev.xperia.aidock.data.Session
-import dev.xperia.aidock.data.SessionState
 import dev.xperia.aidock.data.newErrorResult
 import dev.xperia.aidock.data.parseNewResult
 import dev.xperia.aidock.ui.NEW_DIALOG_CONFIRM
 import dev.xperia.aidock.ui.NEW_DIALOG_TITLE
 import dev.xperia.aidock.ui.NewSessionDialog
 import dev.xperia.aidock.ui.OPEN_NOT_RUNNING_REASONS
-import dev.xperia.aidock.ui.SessionPresentation
-import dev.xperia.aidock.ui.TapDebounce
 import dev.xperia.aidock.ui.newDialogSub
 import dev.xperia.aidock.ui.newResultText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * "Show on PC" tap rules, the open-fail trigger, the tap debounce and the
- * "Start a new session" wire parsing, dialog state and toast texts. Pure JVM.
+ * The open-fail trigger for "Show on PC", the "Start a new session" wire
+ * parsing, dialog state and toast texts. Pure JVM.
  */
 class NewSessionFlowTest {
-
-    private fun session(id: String, project: String) = Session(
-        opaqueId = id,
-        project = project,
-        state = SessionState.WORKING,
-        lastActivity = "",
-        model = null,
-        tokens = null,
-    )
-
-    private val alphaOne = session("s-1", "alpha")
-    private val alphaTwo = session("s-2", "alpha")
-    private val beta = session("s-3", "beta")
-
-    // ---- tap rules 1-3
-
-    @Test
-    fun sessionTileInsideProjectOpensThatSession() {
-        val target = SessionPresentation.tapOpenTarget(
-            SessionPresentation.GridLevel.Project("alpha"), "s-2", listOf(alphaOne, alphaTwo, beta),
-        )
-        assertSame(alphaTwo, target)
-    }
-
-    @Test
-    fun projectTileWithOneSessionOpensIt() {
-        val target = SessionPresentation.tapOpenTarget(
-            SessionPresentation.GridLevel.Projects, "beta", listOf(alphaOne, alphaTwo, beta),
-        )
-        assertSame(beta, target)
-    }
-
-    @Test
-    fun projectTileWithTwoSessionsDrillsInWithoutPcAction() {
-        val target = SessionPresentation.tapOpenTarget(
-            SessionPresentation.GridLevel.Projects, "alpha", listOf(alphaOne, alphaTwo, beta),
-        )
-        assertNull(target)
-    }
-
-    @Test
-    fun projectTileWithNoSessionsDoesNothing() {
-        val target = SessionPresentation.tapOpenTarget(
-            SessionPresentation.GridLevel.Projects, "gamma", listOf(alphaOne, beta),
-        )
-        assertNull(target)
-    }
 
     // ---- open-fail trigger: only "process gone" reasons offer a new session
 
@@ -81,17 +29,6 @@ class NewSessionFlowTest {
         for (reason in listOf("ambiguous_window", "foreground_denied", "timeout", "session_gone")) {
             assertFalse(reason, reason in OPEN_NOT_RUNNING_REASONS)
         }
-    }
-
-    // ---- debounce: one PC action per tile per 1.5 s
-
-    @Test
-    fun debounceBlocksASecondTapInsideTheWindowPerKey() {
-        val d = TapDebounce()
-        assertTrue(d.allow("s-1", 10_000L))
-        assertFalse(d.allow("s-1", 11_000L))
-        assertTrue(d.allow("s-2", 11_000L)) // another tile is not blocked
-        assertTrue(d.allow("s-1", 11_500L)) // window is 1.5 s from the last allowed tap
     }
 
     // ---- wire parsing

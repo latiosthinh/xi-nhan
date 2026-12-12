@@ -363,6 +363,7 @@ class HomeActivity : Activity(), ApiClient.Listener {
     private lateinit var gridPane: LinearLayout
     private lateinit var headerRow: LinearLayout
     private lateinit var backPill: LinearLayout
+    private lateinit var backPillText: TextView
     private lateinit var headerName: TextView
     private lateinit var headerSummary: TextView
     private lateinit var headerHost: TextView
@@ -466,9 +467,6 @@ class HomeActivity : Activity(), ApiClient.Listener {
 
     /** "Start a new session?" dialog, offered when a Show on PC finds no process. */
     private val newSessionDialog = NewSessionDialog()
-
-    /** One PC action per tile per 1.5 s (tile taps that show on the PC). */
-    private val tapDebounce = TapDebounce()
 
     /** Perf (U7): the grid/rail rebind coalescing gap (data binds only). */
     private val bindGate = BindGate(MIN_BIND_GAP_MS)
@@ -756,7 +754,7 @@ class HomeActivity : Activity(), ApiClient.Listener {
                     setTextColor(BACK_PILL_TEXT)
                     maxLines = 1
                     text = "Projects"
-                },
+                }.also { backPillText = it },
                 LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -959,11 +957,9 @@ class HomeActivity : Activity(), ApiClient.Listener {
             gridState.closeActions()
             renderNow()
             // G19: the same call the panel's Show on PC uses (top session).
-            openOnPc.open(
-                HomePresentation.topSessionOf(boundSessions, tile.key, agentNowMs()),
-                boundHostName,
-                !isLive(),
-            )
+            HomePresentation.topSessionOf(boundSessions, tile.key, agentNowMs())?.let { top ->
+                openOnPc.open(top, boundHostName, !isLive()) { showNewSessionDialog(top) }
+            }
         }
         grid.onActionsSessions = { tile ->
             showLimits = false
@@ -984,7 +980,11 @@ class HomeActivity : Activity(), ApiClient.Listener {
             // once (the home presentation behind the limits page is retained).
             renderNow()
         }
-        rail.setOnOpenClick { openOnPc.open(boundOpenTarget, boundHostName, !isLive()) }
+        rail.setOnOpenClick {
+            boundOpenTarget?.let { s ->
+                openOnPc.open(s, boundHostName, !isLive()) { showNewSessionDialog(s) }
+            }
+        }
         rail.setOnSessionsClick {
             val name = gridState.selectedProject
             if (name != null) {
@@ -1269,28 +1269,22 @@ class HomeActivity : Activity(), ApiClient.Listener {
      * Sessions button does), a session tile just moves the selection. G19: at
      * the home level a tap also closes the action row; the tap right after a
      * long-press is eaten by the release guard ([GridState.tapProject]).
+     * The sleeping group tile opens its list. A tap never reaches the PC: the
+     * panel's Show on PC and the row's Show do that.
      */
     private fun onTileTap(tile: SessionPresentation.Tile) {
-        if (gridState.level == SessionPresentation.GridLevel.Projects) {
-            if (!gridState.tapProject(tile.key)) return
-        } else {
+        val level = gridState.level
+        val project = SessionPresentation.sessionLevelProject(level)
+        if (tile.key == SessionPresentation.SLEEPING_KEY) {
+            if (project != null) gridState.openSleepingSessions(project)
+            else gridState.openSleepingProjects()
+        } else if (project != null) {
             gridState.selectSession(tile.key)
+        } else {
+            if (!gridState.tapProject(tile.key)) return
         }
         showLimits = false
         renderNow()
-        showTileOnPc(tile)
-    }
-
-    /**
-     * Tile tap -> PC action (rules 1-3): a session tile, or a project tile with
-     * exactly one session, shows that session on the PC. A project with 2+
-     * sessions drills in and does nothing here. Debounced per session.
-     */
-    private fun showTileOnPc(tile: SessionPresentation.Tile) {
-        val s = SessionPresentation.tapOpenTarget(gridState.level, tile.key, boundSessions)
-            ?: return
-        if (!tapDebounce.allow(s.opaqueId, agentNowMs())) return
-        openOnPc.open(s, boundHostName, !isLive()) { showNewSessionDialog(s) }
     }
 
     /** The session's Claude process is gone on the PC: offer to start a new one there. */
@@ -1320,6 +1314,7 @@ class HomeActivity : Activity(), ApiClient.Listener {
      */
     private fun onTileLongPress(tile: SessionPresentation.Tile) {
         if (gridState.level != SessionPresentation.GridLevel.Projects) return
+        if (tile.key == SessionPresentation.SLEEPING_KEY) return
         gridState.longPressProject(tile.key, agentNowMs())
         lpGesture = true
         showLimits = false
@@ -1585,16 +1580,27 @@ class HomeActivity : Activity(), ApiClient.Listener {
         boundKey = SessionPresentation.structuralKey(sessions, nowMs)
 
         // C10: the project level dies with its last session ("End" case).
-        var projName: String? = (gridState.level as? SessionPresentation.GridLevel.Project)?.name
+        var projName: String? = SessionPresentation.sessionLevelProject(gridState.level)
         if (projName != null && sessions.none { SessionPresentation.projectKey(it) == projName }) {
             gridState.back()
             projName = null
+        }
+        val pinnedNow = settings.pins.snapshot()
+        // A sleeping list whose sessions or projects all woke up pops back.
+        when (val lvl = gridState.level) {
+            SessionPresentation.GridLevel.SleepingProjects ->
+                if (SessionPresentation.sleepingGroups(ordering.groups, pinnedNow, nowMs).isEmpty()) gridState.back()
+            is SessionPresentation.GridLevel.SleepingSessions ->
+                if (sessions.none { SessionPresentation.projectKey(it) == lvl.name && SessionPresentation.isSleeping(it, nowMs) }) {
+                    gridState.back()
+                }
+            else -> Unit
         }
         if (projName != null) {
             // Session level: the selected session (G8 panel shows that session).
             val pool = sessions.filter { SessionPresentation.projectKey(it) == projName }
             val sel = HomePresentation.resolveSelection(gridState.selectedSessionId, pool, nowMs)
-            boundCount = pool.size
+            boundCount = SessionPresentation.levelItems(gridState.level, ordering, pinnedNow, nowMs).count
             gridState.refresh(boundCount)
             val model = SessionPresentation.gridModel(
                 sessions = sessions,
@@ -1610,6 +1616,11 @@ class HomeActivity : Activity(), ApiClient.Listener {
             Theme.setText(headerName, model.projectLabel)
             Theme.setText(headerSummary, model.projectSummary)
             bindHeaderHosts(model.projectHost, snap.hosts)
+            // The sleeping list's back goes to the project's Sessions level.
+            Theme.setText(
+                backPillText,
+                if (gridState.level is SessionPresentation.GridLevel.SleepingSessions) model.projectLabel else "Projects",
+            )
             rail.bindSession(sel, boundHostName, nowMs, offline)
             boundOpenTarget = sel
             boundEndTarget = sel
@@ -1624,7 +1635,7 @@ class HomeActivity : Activity(), ApiClient.Listener {
                 groups.map { it.name },
             )
             if (selProject != null) gridState.selectProject(selProject)
-            boundCount = groups.size
+            boundCount = SessionPresentation.levelItems(gridState.level, ordering, pinnedNow, nowMs).count
             // G19: a row left on a project that vanished closes here.
             gridState.refresh(boundCount, groups.map { it.name })
             val model = SessionPresentation.gridModel(
@@ -1639,7 +1650,15 @@ class HomeActivity : Activity(), ApiClient.Listener {
                 ordering = ordering,
             )
             grid.bind(model)
-            headerRow.visibility = View.GONE
+            // The sleeping list gets the header row (back to Projects); the home grid has none.
+            val sleepingList = gridState.level == SessionPresentation.GridLevel.SleepingProjects
+            headerRow.visibility = if (sleepingList) View.VISIBLE else View.GONE
+            if (sleepingList) {
+                Theme.setText(headerName, model.projectLabel)
+                Theme.setText(headerSummary, model.projectSummary)
+                bindHeaderHosts(null, snap.hosts)
+                Theme.setText(backPillText, "Projects")
+            }
             val group = groups.firstOrNull { it.name == selProject }
             rail.bindProject(
                 group?.let { projectPanel(it.label, it.sessions, nowMs) },
@@ -1676,7 +1695,7 @@ class HomeActivity : Activity(), ApiClient.Listener {
         val agos = HashMap<String, String>(boundSessions.size)
         for (s in boundSessions) agos[s.opaqueId] = SessionPresentation.tileAgo(s, nowMs)
         grid.refreshAgo(agos)
-        val projectLevel = gridState.level is SessionPresentation.GridLevel.Project
+        val projectLevel = SessionPresentation.isSessionLevel(gridState.level)
         val top = (if (projectLevel) boundEndTarget else boundOpenTarget) ?: return
         val m = SessionPresentation.sessionModel(top, nowMs)
         if (projectLevel) {

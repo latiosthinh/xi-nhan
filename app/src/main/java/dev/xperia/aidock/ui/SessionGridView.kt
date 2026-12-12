@@ -855,7 +855,7 @@ class SessionGridView @JvmOverloads constructor(
 
     private fun bindTile(cell: Cell, t: Tile, homeLevel: Boolean) {
         cell.bound = t
-        cell.longPressable = homeLevel
+        cell.longPressable = homeLevel && t.key != SessionPresentation.SLEEPING_KEY
         if (cell.mode != MODE_TILE) {
             cell.mode = MODE_TILE
             cell.chromeSelected = null // chrome was the pager/blank style
