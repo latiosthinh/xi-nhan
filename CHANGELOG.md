@@ -5,6 +5,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-13
+
 ### Added
 
 - Keep screen on: a tap on the top-bar screen icon shows a short label beside it ("Screen always on" or "On while charging") for about 2.5 seconds, in place of the old toast. The label floats over the strip and does not move the counts.
