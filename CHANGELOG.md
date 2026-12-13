@@ -3,17 +3,23 @@
 All notable changes to XiNhan are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.3.0] - 2026-12-13
 
 ### Added
 
-- Show on PC (panel button and long-press row) wakes the screen; when its Claude process is gone, offer to start a new session there (`POST /v1/sessions/{id}/new`). Tapping a tile only selects it.
-- Sleeping projects (every session idle an hour or more) and sleeping sessions fold into one "Sleeping" tile; tap it to list them. Pinned projects are never folded.
-- Pair a peer PC in two commands: `py -m agent pair-code` on the peer prints a code, and `py -m agent add-peer` on the hub takes it at a prompt. The hub pins the peer's certificate from the code, checks the peer's snapshot, and only then saves the peer to `config.json`. The code holds the peer's LAN token, so treat it like a password. The manual `peers` setup stays available under "Advanced / manual setup" in the README.
+- Pair a peer PC in two commands: run `py -m agent pair-code` on the peer, then `py -m agent add-peer` on the hub and enter the code at the prompt. The hub pins the peer's certificate from the code, checks the peer's snapshot, counts the peer's sessions per provider, and only then saves the peer to `config.json`. The code holds the peer's LAN token, so treat it like a password. The manual `peers` setup stays available under "Advanced / manual setup" in the README.
+- Show on PC (panel button and long-press row) wakes the PC screen and brings the Claude window up. When Claude is closed, it offers to start a new session there that says hi.
+- Sleeping projects (every session idle an hour or more) and sleeping sessions are each grouped behind one "Sleeping" tile; tap it to list them. Pinned projects are never folded.
+- Usage limits are found for the packaged Claude app.
+
+### Changed
+
+- Tapping a tile only selects it.
+- Spend figures never wrap.
 
 ### Fixed
 
-- Autostart restarts the agent within about 15 s when it stops, instead of leaving the dock Offline until the next reboot. Run `scripts\Install-Autostart.ps1` again to upgrade an existing entry.
+- Autostart restarts the agent within about 15 s when it stops, instead of leaving the dock Offline until the next reboot. The old autostart never launched the agent because of command quoting. Run `scripts\Install-Autostart.ps1` again to upgrade an existing entry.
 
 ## [0.2.0] - 2026-12-07
 
