@@ -28,6 +28,32 @@ fun keepScreenOnLabel(mode: KeepScreenOn): String = when (mode) {
 fun keepScreenOnDescription(mode: KeepScreenOn): String = "Keep screen on: ${mode.key}"
 
 /**
+ * Screen origin of the label beside the glyph: [gapPx] right of the glyph's
+ * right edge, vertically centred on the glyph's middle. When the right side
+ * would run past [screenWidth], the label goes left of the glyph instead,
+ * with the same gap. Pure so it can be unit-tested.
+ */
+fun labelOrigin(
+    glyphLeft: Int,
+    glyphTop: Int,
+    glyphWidth: Int,
+    glyphHeight: Int,
+    labelWidth: Int,
+    labelHeight: Int,
+    screenWidth: Int,
+    gapPx: Int,
+): Pair<Int, Int> {
+    val y = glyphTop + glyphHeight / 2 - labelHeight / 2
+    val rightX = glyphLeft + glyphWidth + gapPx
+    val x = if (rightX + labelWidth <= screenWidth) {
+        rightX
+    } else {
+        (glyphLeft - gapPx - labelWidth).coerceAtLeast(0)
+    }
+    return x to y
+}
+
+/**
  * Top-bar keep-screen-on toggle. A 48 dp hit target around a 14 dp screen
  * glyph (same size as the link icon). Lit (accent) for [KeepScreenOn.ALWAYS];
  * dim for charging and never. A tap moves always <-> charging (never goes to
@@ -52,7 +78,10 @@ class KeepScreenOnToggle(context: Context) : FrameLayout(context) {
         setTextColor(Theme.TEXT2)
         maxLines = 1
         includeFontPadding = false
-        setPadding(dpPx(4), dpPx(2), dpPx(4), dpPx(2))
+        gravity = Gravity.CENTER_VERTICAL
+        // No side padding: the gap to the glyph is the only space, so the
+        // visible text sits exactly LABEL_GAP_DP from the glyph.
+        setPadding(0, dpPx(2), 0, dpPx(2))
     }
 
     private val popup = PopupWindow(label, WRAP, WRAP).apply {
@@ -119,9 +148,11 @@ class KeepScreenOnToggle(context: Context) : FrameLayout(context) {
     }
 
     /**
-     * Puts the label right of the glyph, vertically centred on it. Needs an
-     * attached view with a window token; otherwise it does nothing (the state
-     * fields above still update).
+     * Puts the label right of the glyph, vertically centred on it. Uses screen
+     * coordinates of the glyph itself (not the 48 dp box, not window-relative),
+     * so status bar and cutout insets do not shift it. Needs an attached view
+     * with a window token; otherwise it does nothing (the state fields above
+     * still update).
      */
     private fun presentPopup() {
         if (!isAttachedToWindow || windowToken == null) return
@@ -132,14 +163,21 @@ class KeepScreenOnToggle(context: Context) : FrameLayout(context) {
         val lw = label.measuredWidth
         val lh = label.measuredHeight
         val loc = IntArray(2)
-        getLocationInWindow(loc)
-        val glyphHalf = dpPx(14) / 2
-        val x = loc[0] + width / 2 + glyphHalf + dpPx(4)
-        val y = loc[1] + height / 2 - lh / 2
+        icon.getLocationOnScreen(loc)
+        val (x, y) = labelOrigin(
+            glyphLeft = loc[0],
+            glyphTop = loc[1],
+            glyphWidth = icon.width,
+            glyphHeight = icon.height,
+            labelWidth = lw,
+            labelHeight = lh,
+            screenWidth = resources.displayMetrics.widthPixels,
+            gapPx = dpPx(LABEL_GAP_DP),
+        )
         if (popup.isShowing) {
             popup.update(x, y, lw, lh, true)
         } else {
-            popup.showAtLocation(this, Gravity.NO_GRAVITY, x, y)
+            popup.showAtLocation(this, Gravity.TOP or Gravity.START, x, y)
         }
     }
 
@@ -186,6 +224,7 @@ class KeepScreenOnToggle(context: Context) : FrameLayout(context) {
     private companion object {
         const val LABEL_MS = 2_500L
         const val FADE_MS = 250L
+        const val LABEL_GAP_DP = 5
         const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
     }
 }

@@ -677,25 +677,6 @@ class HomeActivity : Activity(), ApiClient.Listener {
         }
         strip.addView(statusText, itemParams(dp(12)))
 
-        // Keep-screen-on toggle, just left of the counts. 48 dp hit target;
-        // the negative vertical margins keep the strip height at its 22 dp
-        // (the glyph itself is 14 dp). Lit = always, dim = charging or never.
-        keepScreenToggle = KeepScreenOnToggle(this).apply {
-            mode = settings.keepScreenOn
-            onToggle = { next ->
-                settings.keepScreenOn = next
-                ChargingKeepAlive.applyState(window)
-            }
-        }
-        strip.addView(
-            keepScreenToggle,
-            LinearLayout.LayoutParams(dp(48), dp(48)).apply {
-                marginStart = dp(4)
-                topMargin = -dp(13)
-                bottomMargin = -dp(13)
-            },
-        )
-
         // U2: icon + count segments ("✻ 2 · >_ 1 · ☾ 12"), rebuilt only on a
         // group change; the "·" separators are plain 11 dp text.
         summaryStrip = LinearLayout(this).apply {
@@ -736,7 +717,26 @@ class HomeActivity : Activity(), ApiClient.Listener {
                 }
             }
         })
-        root.addView(strip, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(20)))
+        // Keep-screen-on toggle, centred over the whole bar. It is a sibling of
+        // the strip (not a strip child), so it takes no space in the row and
+        // the counts stay where they are. Hit box is 48 dp wide and the bar's
+        // 20 dp tall (a taller box would fall outside the bar and get no
+        // touches); the 14 dp glyph is centred in it. Lit = always, dim =
+        // charging or never. Added last, so it sits on top of the strip.
+        val bar = FrameLayout(this)
+        bar.addView(strip, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        keepScreenToggle = KeepScreenOnToggle(this).apply {
+            mode = settings.keepScreenOn
+            onToggle = { next ->
+                settings.keepScreenOn = next
+                ChargingKeepAlive.applyState(window)
+            }
+        }
+        bar.addView(
+            keepScreenToggle,
+            FrameLayout.LayoutParams(dp(48), dp(20), Gravity.CENTER),
+        )
+        root.addView(bar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(20)))
 
         // ---- main area: grid + rail / empty state / limits table
         mainRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
