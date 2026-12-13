@@ -8,6 +8,8 @@ import android.content.IntentFilter
 import android.os.BatteryManager
 import android.os.Build
 import android.view.WindowManager
+import dev.xperia.aidock.data.KeepScreenOn
+import dev.xperia.aidock.data.Settings
 
 /**
  * Keep the screen on while the device is charging (FLAG_KEEP_SCREEN_ON is
@@ -52,19 +54,26 @@ class ChargingKeepAlive(private val activity: Activity) {
 
     companion object {
         /**
-         * Re-derive FLAG_KEEP_SCREEN_ON from the current charging state —
-         * used by this instance and by Theme.pulseScreenOn after its hold
-         * window so a charging dock never loses the flag to a notification.
+         * Re-derive FLAG_KEEP_SCREEN_ON from the saved "Keep screen on" mode
+         * and the current charging state — used by this instance, by the
+         * limits footer toggle (applies at once) and by Theme.pulseScreenOn
+         * after its hold window so the flag never drops out of its mode.
          */
         fun applyState(window: android.view.Window) {
-            val charging = runCatching {
-                window.context.getSystemService(BatteryManager::class.java)?.isCharging == true
-            }.getOrDefault(false)
-            if (charging) {
+            applyState(window, Settings(window.context).keepScreenOn, isCharging(window))
+        }
+
+        /** Pure mode x charging decision: sets or clears FLAG_KEEP_SCREEN_ON. */
+        fun applyState(window: android.view.Window, mode: KeepScreenOn, charging: Boolean) {
+            if (mode.keepsOn(charging)) {
                 window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             } else {
                 window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
         }
+
+        fun isCharging(window: android.view.Window): Boolean = runCatching {
+            window.context.getSystemService(BatteryManager::class.java)?.isCharging == true
+        }.getOrDefault(false)
     }
 }

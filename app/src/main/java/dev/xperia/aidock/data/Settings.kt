@@ -44,6 +44,34 @@ class ProjectPins(
 }
 
 /**
+ * "Keep screen on" mode (phone setting, also pushed from the PC as
+ * `keep_screen_on`). [CHARGING] is the default: the flag only while charging.
+ * [ALWAYS] sets it whenever the dock is in front. [NEVER] never sets it, so
+ * the system screen timeout applies. Night dim applies in every mode.
+ */
+enum class KeepScreenOn(val key: String) {
+    CHARGING("charging"),
+    ALWAYS("always"),
+    NEVER("never");
+
+    /** Whether FLAG_KEEP_SCREEN_ON should be set for this mode and charge state. */
+    fun keepsOn(charging: Boolean): Boolean = when (this) {
+        CHARGING -> charging
+        ALWAYS -> true
+        NEVER -> false
+    }
+
+    /** Toggle cycle: charging -> always -> never -> charging. */
+    fun next(): KeepScreenOn = entries[(ordinal + 1) % entries.size]
+
+    companion object {
+        /** Unknown or missing stored value -> [CHARGING] (today's behaviour). */
+        fun parse(stored: String?): KeepScreenOn =
+            entries.firstOrNull { it.key == stored } ?: CHARGING
+    }
+}
+
+/**
  * All user-tunable settings, persisted in MODE_PRIVATE SharedPreferences.
  */
 class Settings(context: Context) {
@@ -120,6 +148,13 @@ class Settings(context: Context) {
             if (v != nightDimLevel) prefs.edit().putFloat(KEY_NIGHT_LEVEL, v).apply()
         }
 
+    /** Keep-screen-on mode; default [KeepScreenOn.CHARGING]. */
+    var keepScreenOn: KeepScreenOn
+        get() = KeepScreenOn.parse(prefs.getString(KEY_KEEP_SCREEN_ON, null))
+        set(value) {
+            if (value != keepScreenOn) prefs.edit().putString(KEY_KEEP_SCREEN_ON, value.key).apply()
+        }
+
     /** G12/G13 pinned project names, kept across restarts and data refreshes. */
     val pins: ProjectPins by lazy {
         val saved = prefs.getStringSet(KEY_PINS, emptySet())?.toSet() ?: emptySet()
@@ -136,5 +171,6 @@ class Settings(context: Context) {
         private const val KEY_NIGHT_END = "night_dim_end"
         private const val KEY_NIGHT_LEVEL = "night_dim_level"
         private const val KEY_PINS = "pinned_projects"
+        private const val KEY_KEEP_SCREEN_ON = "keep_screen_on"
     }
 }

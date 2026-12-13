@@ -205,7 +205,10 @@ object Theme {
      */
     fun pulseScreenOn(window: Window, holdMs: Long = 10_000) {
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON)
-        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // "Keep screen on: never" must not set the flag, not even for a pulse.
+        if (Settings(window.context).keepScreenOn != dev.xperia.aidock.data.KeepScreenOn.NEVER) {
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
         runCatching {
             window.context.getSystemService(android.os.PowerManager::class.java)
                 ?.newWakeLock(

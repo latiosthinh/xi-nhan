@@ -15,6 +15,7 @@ import android.view.View
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import dev.xperia.aidock.data.KeepScreenOn
 import dev.xperia.aidock.data.LimitWindow
 import dev.xperia.aidock.data.Provider
 import java.time.Instant
@@ -595,6 +596,9 @@ fun slideStructure(
     return SlideStructure(true, page)
 }
 
+/** Footer text for the keep-screen-on toggle, e.g. "Screen on: charging ›". */
+fun keepScreenOnLabel(mode: KeepScreenOn): String = "Screen on: ${mode.key} ›"
+
 /**
  * Limits detail page (limits-proto): one full-width slide per provider in a
  * snap horizontal pager (dots below), each slide a faint provider tint with a
@@ -653,6 +657,29 @@ class LimitsView @JvmOverloads constructor(
     private var pageIndex = 0
     private var activeDot = -1
 
+    /**
+     * "Keep screen on" footer: one tappable line under the dots. Tapping it
+     * cycles the mode (charging -> always -> never); the owner saves the
+     * setting and re-applies the window flag via [onKeepScreenOnTap].
+     */
+    val keepScreenOnRow = TextView(context).apply {
+        textSize = 12f
+        setTextColor(Theme.TEXT_DIM)
+        gravity = Gravity.CENTER_HORIZONTAL
+        setPadding(dpf(12f), dpf(6f), dpf(12f), dpf(6f))
+        isClickable = true
+        isFocusable = true
+        setOnClickListener { onKeepScreenOnTap?.invoke() }
+    }
+
+    /** Called on a footer tap; the owner cycles and persists the mode. */
+    var onKeepScreenOnTap: (() -> Unit)? = null
+
+    /** Show the current keep-screen-on mode in the footer. */
+    fun setKeepScreenOn(mode: KeepScreenOn) {
+        keepScreenOnRow.text = keepScreenOnLabel(mode)
+    }
+
     init {
         orientation = VERTICAL
         pager.onPageChanged = { page ->
@@ -665,6 +692,10 @@ class LimitsView @JvmOverloads constructor(
             LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
                 topMargin = dpf(DOTS_TOP_DP)
             },
+        )
+        addView(
+            keepScreenOnRow,
+            LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT),
         )
     }
 

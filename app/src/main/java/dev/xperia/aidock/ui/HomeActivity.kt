@@ -862,7 +862,18 @@ class HomeActivity : Activity(), ApiClient.Listener {
             ).apply { topMargin = dp(4) })
         }
 
-        limitsView = LimitsView(this)
+        limitsView = LimitsView(this).also { v ->
+            // "Keep screen on" footer on the limits page: cycles the mode and
+            // applies the window flag at once (no PIN; the setting is also
+            // pushable from the PC via Push-DockSettings -KeepScreenOn).
+            v.setKeepScreenOn(settings.keepScreenOn)
+            v.onKeepScreenOnTap = {
+                val next = settings.keepScreenOn.next()
+                settings.keepScreenOn = next
+                v.setKeepScreenOn(next)
+                ChargingKeepAlive.applyState(window)
+            }
+        }
 
         val paneParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
         mainRow.addView(sessionsPane, paneParams)
