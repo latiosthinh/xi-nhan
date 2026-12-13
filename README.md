@@ -68,11 +68,32 @@ https://github.com/user-attachments/assets/a24b83af-10a7-400e-adf1-6180a7f68ef3
 - Details / Agents / Tasks panel per session (model, tokens, context, cost, current tool)
 - Usage limits band and table for Claude and Codex (5-hour + weekly windows, reset times, outlook)
 - Show on PC / End on PC — focus the session’s window on your PC, or end the session
-- Show on PC wakes the PC and shows the session (panel button or long-press row); if its Claude process is gone, tap **Start** to open a new session there. Sleeping projects and sessions fold into one "Sleeping" tile
+- Sleeping projects and sessions fold into one "Sleeping" tile
+- Keep screen on: charging (default), always, or never
+- Multi-PC: pair a second PC in two commands (see "More than one PC")
 - USB first (`adb reverse`), automatic Wi-Fi fallback over LAN
 - Pinned TLS with a self-signed cert and a bearer token on every request
 - Offline cache — the dock keeps the last snapshot when the PC is unreachable
 - Kiosk mode — the app can run as the Android HOME launcher with lock-task support
+
+## Using the dock
+
+- **Tap a tile** to select it. A tap never shows anything on the PC.
+- **Show on PC** (panel button, or long-press a row) wakes the PC screen,
+  brings the session’s window to the front and, if Claude is closed there,
+  offers a new session that says hi.
+- **Sleeping**: projects and sessions idle for an hour or more fold behind one
+  "Sleeping" tile. Tap it to list them. Pinned projects are never folded.
+- **Keep screen on** is set on the limits page (the bottom bar’s **Details ›**).
+  Its footer reads `Screen on: charging ›`; tap it to cycle charging → always →
+  never.
+  - `charging`: the screen stays on only while the phone charges (default).
+  - `always`: the screen stays on whenever the dock is in front.
+  - `never`: the system screen timeout applies.
+
+  Night dim still applies in every mode. From the PC, use
+  `scripts\Push-DockSettings.ps1 -KeepScreenOn always`. Pass only
+  `-KeepScreenOn` to change the mode and leave the connection and cert alone.
 
 ## How it works
 
@@ -143,7 +164,7 @@ scripts\Enable-Wifi.ps1              # LAN config + certs + phone provisioning +
 scripts\Install-Autostart.ps1        # start the agent at logon
 ```
 
-Autostart uses a small supervisor, `XperiaDockAgent.vbs` in the Startup folder. If the agent stops, it starts again within about 15 s. To stop the agent and remove autostart, run `scripts\Uninstall-Autostart.ps1` (add `-WhatIf` to preview). `scripts\Install-Autostart.ps1 -Start` also starts it now.
+Autostart uses a small supervisor, `XperiaDockAgent.vbs` in the Startup folder. If the agent stops, it restarts within about 15 s. After an upgrade, run `scripts\Install-Autostart.ps1` again to refresh the entry. To stop the agent and remove autostart, run `scripts\Uninstall-Autostart.ps1` (add `-WhatIf` to preview). `scripts\Install-Autostart.ps1 -Start` also starts it now.
 
 To remove everything from the phone: `scripts\Uninstall-Dock.ps1 -WhatIf`
 then the same without `-WhatIf`.
@@ -312,8 +333,8 @@ package `agent`, the config dir `%LOCALAPPDATA%\xperia-dock`, and the mod id
 ## Development
 
 ```powershell
-py -m unittest discover -s tests                  # Python suite (625 tests)
-./gradlew :app:testDebugUnitTest                  # Android/JVM suite (320 tests)
+py -m unittest discover -s tests                  # Python suite (772 tests)
+./gradlew :app:testDebugUnitTest                  # Android/JVM suite (515 tests)
 claude plugin test tools/claude-mod/dock-limits   # mod suite (13 tests; needs the Claude Code CLI, not in CI)
 ./gradlew :app:assembleDebug                      # build the APK
 ```

@@ -3,6 +3,12 @@
 All notable changes to XiNhan are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- Keep screen on: `charging` (default, as before), `always` (on whenever the dock is in front) or `never` (system timeout). Tap the limits page footer to cycle, or push from the PC with `scripts\Push-DockSettings.ps1 -KeepScreenOn`.
+
 ## [0.3.0] - 2026-12-13
 
 ### Added
