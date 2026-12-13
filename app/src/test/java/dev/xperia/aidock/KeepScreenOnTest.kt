@@ -6,10 +6,16 @@ import android.view.WindowManager
 import dev.xperia.aidock.data.KeepScreenOn
 import dev.xperia.aidock.data.Settings
 import dev.xperia.aidock.kiosk.ChargingKeepAlive
+import android.view.ViewGroup
+import android.widget.TextView
+import dev.xperia.aidock.ui.KeepScreenOnToggle
 import dev.xperia.aidock.ui.LimitsView
-import dev.xperia.aidock.ui.keepScreenOnLabel
+import dev.xperia.aidock.ui.Theme
+import dev.xperia.aidock.ui.keepScreenOnDescription
+import dev.xperia.aidock.ui.keepScreenOnToast
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -20,7 +26,8 @@ import org.robolectric.annotation.Config
 
 /**
  * "Keep screen on" option: the mode x charging truth table, the window flag
- * it drives, the persisted setting, and the limits footer toggle wiring.
+ * it drives, the persisted setting, the top-bar toggle (icon state, tap,
+ * toast) and the limits page no longer carrying a footer row.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -51,10 +58,73 @@ class KeepScreenOnTest {
     }
 
     @Test
-    fun toggleCyclesChargingAlwaysNeverAndBack() {
-        assertEquals(KeepScreenOn.ALWAYS, KeepScreenOn.CHARGING.next())
-        assertEquals(KeepScreenOn.NEVER, KeepScreenOn.ALWAYS.next())
-        assertEquals(KeepScreenOn.CHARGING, KeepScreenOn.NEVER.next())
+    fun toggleSwitchesAlwaysAndChargingAndNeverGoesToAlways() {
+        assertEquals(KeepScreenOn.ALWAYS, KeepScreenOn.CHARGING.toggled())
+        assertEquals(KeepScreenOn.CHARGING, KeepScreenOn.ALWAYS.toggled())
+        assertEquals(KeepScreenOn.ALWAYS, KeepScreenOn.NEVER.toggled())
+    }
+
+    @Test
+    fun iconIsLitOnlyForAlways() {
+        assertTrue(KeepScreenOn.ALWAYS.iconLit)
+        assertFalse(KeepScreenOn.CHARGING.iconLit)
+        assertFalse(KeepScreenOn.NEVER.iconLit)
+    }
+
+    @Test
+    fun toastAndDescriptionFollowTheNewMode() {
+        assertEquals("Screen stays on", keepScreenOnToast(KeepScreenOn.ALWAYS))
+        assertEquals("Screen stays on while charging", keepScreenOnToast(KeepScreenOn.CHARGING))
+        assertEquals("Keep screen on: never", keepScreenOnDescription(KeepScreenOn.NEVER))
+    }
+
+    @Test
+    fun topBarToggleShowsLitStateAndTapToggles() {
+        val toggle = KeepScreenOnToggle(app)
+        val seen = mutableListOf<KeepScreenOn>()
+        toggle.onToggle = { seen += it }
+
+        toggle.mode = KeepScreenOn.ALWAYS
+        assertEquals(Theme.ACCENT, toggle.tintColor)
+
+        toggle.mode = KeepScreenOn.CHARGING
+        assertEquals(Theme.TEXT3, toggle.tintColor)
+
+        toggle.mode = KeepScreenOn.NEVER // dim, and a tap goes to always
+        assertEquals(Theme.TEXT3, toggle.tintColor)
+        toggle.performClick()
+        assertEquals(listOf(KeepScreenOn.ALWAYS), seen)
+        assertEquals(Theme.ACCENT, toggle.tintColor)
+
+        toggle.performClick() // always -> charging
+        assertEquals(listOf(KeepScreenOn.ALWAYS, KeepScreenOn.CHARGING), seen)
+        assertEquals(Theme.TEXT3, toggle.tintColor)
+        assertEquals(keepScreenOnDescription(KeepScreenOn.CHARGING), toggle.contentDescription.toString())
+    }
+
+    @Test
+    fun topBarToggleIsClickableForTouchAndTalkBack() {
+        val toggle = KeepScreenOnToggle(app)
+        // HomeActivity sizes the strip item 48 dp x 48 dp (layout, not
+        // asserted here); the view must be clickable and focusable.
+        assertTrue(toggle.isClickable)
+        assertTrue(toggle.isFocusable)
+    }
+
+    @Test
+    fun limitsPageHasNoKeepScreenOnFooter() {
+        val view = LimitsView(app)
+        assertNull(findText(view, "Screen on"))
+    }
+
+    private fun findText(root: android.view.View, prefix: String): TextView? {
+        if (root is TextView && root.text?.toString()?.startsWith(prefix) == true) return root
+        if (root is ViewGroup) {
+            for (i in 0 until root.childCount) {
+                findText(root.getChildAt(i), prefix)?.let { return it }
+            }
+        }
+        return null
     }
 
     @Test
@@ -90,17 +160,4 @@ class KeepScreenOnTest {
         assertEquals(KeepScreenOn.NEVER, Settings(app).keepScreenOn)
     }
 
-    @Test
-    fun limitsFooterShowsModeAndTapInvokesToggle() {
-        val view = LimitsView(app)
-        var taps = 0
-        view.onKeepScreenOnTap = { taps++ }
-
-        view.setKeepScreenOn(KeepScreenOn.NEVER)
-        assertEquals(keepScreenOnLabel(KeepScreenOn.NEVER), view.keepScreenOnRow.text.toString())
-        assertEquals("Screen on: never ›", view.keepScreenOnRow.text.toString())
-
-        view.keepScreenOnRow.performClick()
-        assertEquals(1, taps)
-    }
 }

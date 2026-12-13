@@ -61,8 +61,14 @@ enum class KeepScreenOn(val key: String) {
         NEVER -> false
     }
 
-    /** Toggle cycle: charging -> always -> never -> charging. */
-    fun next(): KeepScreenOn = entries[(ordinal + 1) % entries.size]
+    /**
+     * Top-bar toggle target: always <-> charging. [NEVER] (PC-only) taps to
+     * [ALWAYS].
+     */
+    fun toggled(): KeepScreenOn = if (this == ALWAYS) CHARGING else ALWAYS
+
+    /** Top-bar icon is lit only for [ALWAYS]; charging and never show dim. */
+    val iconLit: Boolean get() = this == ALWAYS
 
     companion object {
         /** Unknown or missing stored value -> [CHARGING] (today's behaviour). */

@@ -7,7 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- Keep screen on: `charging` (default, as before), `always` (on whenever the dock is in front) or `never` (system timeout). Tap the limits page footer to cycle, or push from the PC with `scripts\Push-DockSettings.ps1 -KeepScreenOn`.
+- Keep screen on: `charging` (default, as before), `always` (on whenever the dock is in front) or `never` (system timeout). A screen icon in the top bar, left of the counts, switches between `always` (lit) and `charging` (dim). Set `never` from the PC with `scripts\Push-DockSettings.ps1 -KeepScreenOn`.
 
 ## [0.3.0] - 2026-12-13
 

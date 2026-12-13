@@ -356,6 +356,7 @@ class HomeActivity : Activity(), ApiClient.Listener {
     private lateinit var linkText: TextView
     private lateinit var linkIcon: ImageView
     private lateinit var statusText: TextView
+    private lateinit var keepScreenToggle: KeepScreenOnToggle
     private lateinit var summaryStrip: LinearLayout
     private lateinit var clockText: TextView
     private lateinit var mainRow: LinearLayout
@@ -676,6 +677,26 @@ class HomeActivity : Activity(), ApiClient.Listener {
         }
         strip.addView(statusText, itemParams(dp(12)))
 
+        // Keep-screen-on toggle, just left of the counts. 48 dp hit target;
+        // the negative vertical margins keep the strip height at its 22 dp
+        // (the glyph itself is 14 dp). Lit = always, dim = charging or never.
+        keepScreenToggle = KeepScreenOnToggle(this).apply {
+            mode = settings.keepScreenOn
+            onToggle = { next ->
+                settings.keepScreenOn = next
+                ChargingKeepAlive.applyState(window)
+                toast.show(keepScreenOnToast(next))
+            }
+        }
+        strip.addView(
+            keepScreenToggle,
+            LinearLayout.LayoutParams(dp(48), dp(48)).apply {
+                marginStart = dp(4)
+                topMargin = -dp(13)
+                bottomMargin = -dp(13)
+            },
+        )
+
         // U2: icon + count segments ("✻ 2 · >_ 1 · ☾ 12"), rebuilt only on a
         // group change; the "·" separators are plain 11 dp text.
         summaryStrip = LinearLayout(this).apply {
@@ -862,18 +883,7 @@ class HomeActivity : Activity(), ApiClient.Listener {
             ).apply { topMargin = dp(4) })
         }
 
-        limitsView = LimitsView(this).also { v ->
-            // "Keep screen on" footer on the limits page: cycles the mode and
-            // applies the window flag at once (no PIN; the setting is also
-            // pushable from the PC via Push-DockSettings -KeepScreenOn).
-            v.setKeepScreenOn(settings.keepScreenOn)
-            v.onKeepScreenOnTap = {
-                val next = settings.keepScreenOn.next()
-                settings.keepScreenOn = next
-                v.setKeepScreenOn(next)
-                ChargingKeepAlive.applyState(window)
-            }
-        }
+        limitsView = LimitsView(this)
 
         val paneParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
         mainRow.addView(sessionsPane, paneParams)

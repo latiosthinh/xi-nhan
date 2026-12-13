@@ -84,16 +84,14 @@ https://github.com/user-attachments/assets/a24b83af-10a7-400e-adf1-6180a7f68ef3
   offers a new session that says hi.
 - **Sleeping**: projects and sessions idle for an hour or more fold behind one
   "Sleeping" tile. Tap it to list them. Pinned projects are never folded.
-- **Keep screen on** is set on the limits page (the bottom bar’s **Details ›**).
-  Its footer reads `Screen on: charging ›`; tap it to cycle charging → always →
-  never.
-  - `charging`: the screen stays on only while the phone charges (default).
-  - `always`: the screen stays on whenever the dock is in front.
-  - `never`: the system screen timeout applies.
-
-  Night dim still applies in every mode. From the PC, use
-  `scripts\Push-DockSettings.ps1 -KeepScreenOn always`. Pass only
-  `-KeepScreenOn` to change the mode and leave the connection and cert alone.
+- **Keep screen on** is the screen icon in the top bar, just left of the
+  counts. It is lit when the screen stays on whenever the dock is in front
+  (`always`) and dim when it stays on only while charging (`charging`, the
+  default). Tap it to switch between the two. `never` (the system screen
+  timeout) is set from the PC and shows dim. Night dim still applies in every
+  mode. From the PC, use `scripts\Push-DockSettings.ps1 -KeepScreenOn always`.
+  Pass only `-KeepScreenOn` to change the mode and leave the connection and
+  cert alone.
 
 ## How it works
 
@@ -334,7 +332,7 @@ package `agent`, the config dir `%LOCALAPPDATA%\xperia-dock`, and the mod id
 
 ```powershell
 py -m unittest discover -s tests                  # Python suite (772 tests)
-./gradlew :app:testDebugUnitTest                  # Android/JVM suite (515 tests)
+./gradlew :app:testDebugUnitTest                  # Android/JVM suite (519 tests)
 claude plugin test tools/claude-mod/dock-limits   # mod suite (13 tests; needs the Claude Code CLI, not in CI)
 ./gradlew :app:assembleDebug                      # build the APK
 ```

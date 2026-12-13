@@ -56,7 +56,7 @@ class ChargingKeepAlive(private val activity: Activity) {
         /**
          * Re-derive FLAG_KEEP_SCREEN_ON from the saved "Keep screen on" mode
          * and the current charging state — used by this instance, by the
-         * limits footer toggle (applies at once) and by Theme.pulseScreenOn
+         * top-bar toggle (applies at once) and by Theme.pulseScreenOn
          * after its hold window so the flag never drops out of its mode.
          */
         fun applyState(window: android.view.Window) {
