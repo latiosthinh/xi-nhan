@@ -13,6 +13,7 @@ import dev.xperia.aidock.ui.LimitsView
 import dev.xperia.aidock.ui.Theme
 import dev.xperia.aidock.ui.keepScreenOnDescription
 import dev.xperia.aidock.ui.keepScreenOnLabel
+import dev.xperia.aidock.ui.labelOrigin
 import org.robolectric.shadows.ShadowLooper
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
@@ -152,6 +153,27 @@ class KeepScreenOnTest {
         // asserted here); the view must be clickable and focusable.
         assertTrue(toggle.isClickable)
         assertTrue(toggle.isFocusable)
+    }
+
+    @Test
+    fun labelSitsRightOfTheGlyphAndCentredOnItsMiddle() {
+        // glyph 14 px at (100, 50); label 60 x 20; gap 5 px; screen 640 wide
+        val (x, y) = labelOrigin(100, 50, 14, 14, 60, 20, screenWidth = 640, gapPx = 5)
+        assertEquals(119, x) // glyph right edge 114 + gap 5
+        assertEquals(47, y) // glyph centre 57, minus half the label height (10)
+    }
+
+    @Test
+    fun labelFlipsToTheLeftWhenTheRightSideRunsOffScreen() {
+        val (x, y) = labelOrigin(600, 50, 14, 14, 60, 20, screenWidth = 640, gapPx = 5)
+        assertEquals(535, x) // glyph left 600 - gap 5 - label 60
+        assertEquals(47, y)
+    }
+
+    @Test
+    fun flippedLabelNeverStartsOffTheLeftEdge() {
+        val (x, _) = labelOrigin(10, 50, 14, 14, 700, 20, screenWidth = 640, gapPx = 5)
+        assertEquals(0, x)
     }
 
     @Test
