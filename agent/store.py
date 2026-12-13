@@ -107,6 +107,7 @@ def _is_polling_meta(key: str) -> bool:
         key in ("revision", "schema_version", "auth:token")
         or key.endswith(":local_log_last_attempt")
         or key.endswith(":fields_backfill_done")
+        or key.endswith(":custom_title_backfill_done")
         or key.endswith(":limits_last_attempt")
     )
 
@@ -530,7 +531,8 @@ class Store:
         is presence-based (a known-unknown model stores NULL, never 0).
         cost_usd is a derived value: always overwritten when provided.
 
-        Titles: a summary/title entry always wins (a later one may update it);
+        Titles: a custom rename always wins (the latest one, renaming back
+        included); a summary/title entry wins unless a custom title is stored;
         a prompt title only fills an empty title (first prompt wins). Tool
         noise never carries a title.
 
@@ -580,9 +582,12 @@ class Store:
         fresh = ts is not None and (old_last is None or ts >= old_last)
         new_title = fields.get("title")
         if new_title:
-            if fields.get("title_source") == "summary" or not row.get("title"):
+            source = fields.get("title_source")
+            if (source == "custom"
+                    or (source == "summary" and row.get("title_source") != "custom")
+                    or not row.get("title")):
                 updates["title"] = new_title
-                updates["title_source"] = fields.get("title_source") or "prompt"
+                updates["title_source"] = source or "prompt"
         if fields.get("cwd") is not None and (row["cwd"] is None or fresh):
             updates["cwd"] = fields["cwd"]
         started = fields.get("started_at")
