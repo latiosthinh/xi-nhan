@@ -16,6 +16,7 @@ from agent.ingest import (
     HistoryIndex,
     JsonlReader,
     LineRecord,
+    _title_candidate,
     apply_session_fields,
 )
 from agent.providers.base import (
@@ -48,6 +49,36 @@ _BACKFILL_CHASE_SECONDS = 3600.0 * 24 * 365
 
 # stop_reason values that close a turn.
 _COMPLETION_STOPS = TURN_CLOSE_STOPS
+
+
+def _last_custom_title(path: Path) -> str | None:
+    """Title of the last usable custom-title record in a transcript, or None.
+
+    Scans backwards from the end so the newest rename wins; a blank record is
+    skipped, as live ingest skips it. Non-JSON lines are ignored.
+    """
+    try:
+        blob = path.read_bytes()
+    except OSError:
+        return None
+    marker = b'"custom-title"'
+    end = len(blob)
+    while True:
+        at = blob.rfind(marker, 0, end)
+        if at < 0:
+            return None
+        start = blob.rfind(b"\n", 0, at) + 1
+        stop = blob.find(b"\n", at)
+        line = blob[start:stop if stop >= 0 else len(blob)]
+        end = at
+        try:
+            data = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(data, dict) and data.get("type") == "custom-title":
+            title, _source = _title_candidate(data, None)
+            if title:
+                return title
 
 
 def _message_of(data: dict[str, Any]) -> dict[str, Any]:
@@ -105,6 +136,7 @@ class ClaudeProvider(Provider):
         self._live_files: dict[str, None] = {}
         # G27: bounded sid -> transcript path map (filled during ingest).
         self._sid_paths: dict[str, str] = {}
+        self._custom_titles_backfilled = False  # in-memory: no meta read per tick
         self._bg_scanner = BgScanner()
         # Findings 1+4: one history index (versions + dirty queue) shared by
         # every reader of this provider, observed by the optional watcher.
@@ -185,6 +217,7 @@ class ClaudeProvider(Provider):
             self._apply_record(store, rec, now, timings)
 
         if root.is_dir():
+            self._maybe_backfill_custom_titles(store, now)
             backfill = self._maybe_backfill_fields(store, now)
             with store.tx():
                 if backfill:
@@ -219,6 +252,37 @@ class ClaudeProvider(Provider):
             self._history.invalidate(path)  # version memory must not skip the replay
         store.set_meta(f"{PROVIDER_ID}:fields_backfill_done", rfc3339(now))
         return True
+
+    def _maybe_backfill_custom_titles(self, store: Store, now: datetime) -> None:
+        """One-shot: give existing sessions the current custom (renamed) title.
+
+        Rows ingested before custom-title records were read never saw them, and
+        the JSONL reader never re-reads consumed bytes. This sets the title
+        only: the last usable custom-title line of each known transcript is
+        merged as a title-only field set. No offsets are reset and no usage,
+        cost or state is replayed, so nothing is counted twice.
+        """
+        if self._custom_titles_backfilled:
+            return
+        key = f"{PROVIDER_ID}:custom_title_backfill_done"
+        if store.get_meta(key) is not None:
+            self._custom_titles_backfilled = True
+            return
+        with store.tx():
+            for row in store.list_sessions(PROVIDER_ID, limit=100_000):
+                sid = str(row.get("source_id") or "")
+                path = self._transcript_path(sid) if sid else None
+                if path is None:
+                    continue
+                title = _last_custom_title(path)
+                if title:
+                    store.merge_session_fields(
+                        provider=PROVIDER_ID, opaque_id=row["opaque_id"],
+                        source_id=sid,
+                        fields={"title": title, "title_source": "custom"},
+                    )
+            store.set_meta(key, rfc3339(now))
+        self._custom_titles_backfilled = True
 
     def _refresh_limits(self, store: Store, now: datetime) -> None:
         """Read the dock-limits mod's file; absence is a plain-words reason.

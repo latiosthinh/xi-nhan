@@ -902,13 +902,23 @@ def _prompt_text(data: dict[str, Any]) -> str:
 
 def _title_candidate(data: dict[str, Any],
                      clear_id: str | None) -> tuple[str | None, str | None]:
-    """(title, source) from one record: "summary" entry or first "prompt".
+    """(title, source) from one record: "custom" rename, "summary" entry or
+    first "prompt".
 
-    Pure content rules; which one wins is decided at merge time (summary
-    always updates, prompt only fills an empty title). Tool noise never
-    carries a title.
+    Pure content rules; which one wins is decided at merge time (custom
+    always updates, summary updates unless a custom title is stored, prompt
+    only fills an empty title). Tool noise never carries a title.
     """
     typ = data.get("type")
+    if typ == "custom-title":
+        # the user's rename (/rename or the app): the LAST one in the file is
+        # current; a blank rename carries no title
+        raw = data.get("customTitle")
+        if isinstance(raw, str) and raw.strip():
+            text = sanitize_title_text(raw)
+            if text:
+                return text, "custom"
+        return None, None
     if typ in ("summary", "title"):
         raw = data.get("summary") if isinstance(data.get("summary"), str) else data.get("title")
         if isinstance(raw, str) and raw.strip():

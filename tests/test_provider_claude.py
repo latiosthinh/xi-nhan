@@ -1109,6 +1109,115 @@ class TestTitle(ClaudeCase):
         self.ingest()
         self.assertEqual(self._title("sid-title-9"), "keep this title")
 
+    @staticmethod
+    def _rename(sid: str, text: str) -> dict:
+        return {"type": "custom-title", "customTitle": text, "sessionId": sid}
+
+    def test_custom_title_record_is_picked(self) -> None:
+        write_jsonl(self.logdir / "c1.jsonl", [
+            self._user("sid-custom-1", "2026-12-02T14:00:00Z", "first prompt"),
+            self._rename("sid-custom-1", "Bedtime sleep plan"),
+        ])
+        self.ingest()
+        self.assertEqual(self._title("sid-custom-1"), "Bedtime sleep plan")
+
+    def test_later_custom_title_wins_and_renaming_back_works(self) -> None:
+        path = self.logdir / "c2.jsonl"
+        write_jsonl(path, [
+            self._user("sid-custom-2", "2026-12-02T14:00:00Z", "first prompt"),
+            self._rename("sid-custom-2", "Name one"),
+        ])
+        self.ingest()
+        append_jsonl(path, [self._rename("sid-custom-2", "Name two")])
+        self.ingest()
+        self.assertEqual(self._title("sid-custom-2"), "Name two")
+        append_jsonl(path, [self._rename("sid-custom-2", "Name one")])
+        self.ingest()
+        self.assertEqual(self._title("sid-custom-2"), "Name one")
+
+    def test_custom_title_beats_later_summary_and_prompt(self) -> None:
+        path = self.logdir / "c3.jsonl"
+        write_jsonl(path, [
+            self._user("sid-custom-3", "2026-12-02T14:00:00Z", "a prompt"),
+            self._rename("sid-custom-3", "My own name"),
+        ])
+        self.ingest()
+        append_jsonl(path, [
+            self._summary("sid-custom-3", "Generated summary",
+                          ts="2026-12-02T14:05:00Z"),
+            self._user("sid-custom-3", "2026-12-02T14:06:00Z", "a later prompt"),
+        ])
+        self.ingest()
+        self.assertEqual(self._title("sid-custom-3"), "My own name")
+
+    def test_blank_custom_title_is_ignored(self) -> None:
+        path = self.logdir / "c4.jsonl"
+        write_jsonl(path, [
+            self._user("sid-custom-4", "2026-12-02T14:00:00Z", "first prompt"),
+            self._rename("sid-custom-4", "Kept name"),
+        ])
+        self.ingest()
+        append_jsonl(path, [self._rename("sid-custom-4", "   ")])
+        self.ingest()
+        self.assertEqual(self._title("sid-custom-4"), "Kept name")
+
+        write_jsonl(self.logdir / "c5.jsonl", [
+            self._user("sid-custom-5", "2026-12-02T14:00:00Z", "only a prompt"),
+            self._rename("sid-custom-5", "  "),
+        ])
+        self.ingest()
+        self.assertEqual(self._title("sid-custom-5"), "only a prompt")
+
+    def test_custom_title_bumps_the_content_revision(self) -> None:
+        path = self.logdir / "c6.jsonl"
+        write_jsonl(path, [
+            self._user("sid-custom-6", "2026-12-02T14:00:00Z", "first prompt"),
+        ])
+        self.ingest()
+        before = self.store.content_rev
+        append_jsonl(path, [self._rename("sid-custom-6", "Fresh name")])
+        self.ingest()
+        self.assertGreater(self.store.content_rev, before)
+        self.assertEqual(self._title("sid-custom-6"), "Fresh name")
+
+    def test_backfill_sets_current_custom_title_without_touching_costs(self) -> None:
+        path = self.logdir / "c7.jsonl"
+        write_jsonl(path, [
+            self._user("sid-custom-7", "2026-12-02T14:00:00Z", "work on it"),
+            {"type": "assistant", "sessionId": "sid-custom-7",
+             "cwd": "C:\\work\\fakeproj", "timestamp": "2026-12-02T14:00:30Z",
+             "message": {"id": "m-c7", "role": "assistant",
+                         "model": "claude-sonnet-4", "stop_reason": "end_turn",
+                         "content": [{"type": "text", "text": "done"}],
+                         "usage": {"input_tokens": 1000,
+                                   "cache_creation_input_tokens": 0,
+                                   "cache_read_input_tokens": 500,
+                                   "output_tokens": 100}}},
+            self._rename("sid-custom-7", "Old rename"),
+            self._rename("sid-custom-7", "Newest rename"),
+        ])
+        self.ingest()
+        before_row = dict(self.session("sid-custom-7"))
+        before_tokens = self.store.session_token_totals("claude")
+
+        # simulate a database that ingested this file before backfill existed:
+        # the stored title is stale and the offset already sits at the end
+        self.store.conn.execute(
+            "UPDATE sessions SET title = 'Stale', title_source = 'prompt' "
+            "WHERE source_id = 'sid-custom-7'")
+        self.store.set_meta("claude:custom_title_backfill_done", None)
+        self.provider._custom_titles_backfilled = False  # as after an agent restart
+        self.ingest()
+
+        row = self.session("sid-custom-7")
+        self.assertEqual(row["title"], "Newest rename")
+        self.assertEqual(row["title_source"], "custom")
+        self.assertEqual(row["cost_usd"], before_row["cost_usd"])
+        self.assertEqual(row["context_used_tokens"], before_row["context_used_tokens"])
+        self.assertEqual(self.store.session_token_totals("claude"), before_tokens)
+        self.assertIsNotNone(self.store.get_meta("claude:custom_title_backfill_done"))
+        self.assertEqual(self._title("sid-custom-7"), "Newest rename")
+
 class TestErrorKindWire(ClaudeCase):
     """C4: freshness.errorKind / retryAfterSeconds ride the wire with errors."""
 

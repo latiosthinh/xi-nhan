@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - The keep-screen-on label is no longer cut off.
+- Renamed sessions show their new name on the dock.
 
 ## [0.3.2] - 2026-12-13
 

@@ -334,7 +334,7 @@ package `agent`, the config dir `%LOCALAPPDATA%\xperia-dock`, and the mod id
 ## Development
 
 ```powershell
-py -m unittest discover -s tests                  # Python suite (772 tests)
+py -m unittest discover -s tests                  # Python suite (778 tests)
 ./gradlew :app:testDebugUnitTest                  # Android/JVM suite (525 tests)
 claude plugin test tools/claude-mod/dock-limits   # mod suite (13 tests; needs the Claude Code CLI, not in CI)
 ./gradlew :app:assembleDebug                      # build the APK
