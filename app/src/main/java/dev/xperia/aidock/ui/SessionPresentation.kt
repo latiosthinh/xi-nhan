@@ -1,5 +1,6 @@
 package dev.xperia.aidock.ui
 
+import dev.xperia.aidock.data.HostInfo
 import dev.xperia.aidock.data.Session
 import dev.xperia.aidock.data.SessionState
 import java.time.ZoneId
@@ -356,6 +357,16 @@ object SessionPresentation {
     /** Sleeping projects that are not pinned (pinned projects are never folded). */
     fun sleepingGroups(groups: List<ProjectGroup>, pinned: Set<String>, nowMs: Long): List<ProjectGroup> =
         groups.filter { it.name !in pinned && isSleepingGroup(it, nowMs) }
+
+    /**
+     * The PC that qualifies legacy plain pins ([ProjectPins.migrateToHost]), so
+     * they match the live `host/folder` group keys. A session's own [Session.host]
+     * decides (its key carries the host even when the hub lists a single PC);
+     * else the hub's first PC when it is a hub view. Null = keys stay plain.
+     */
+    fun pinHostOf(sessions: List<Session>, hosts: List<HostInfo>?): String? =
+        sessions.firstNotNullOfOrNull { s -> s.host?.takeIf { it.isNotEmpty() } }
+            ?: hosts?.takeIf { it.size > 1 }?.firstOrNull()?.name?.takeIf { it.isNotEmpty() }
 
     // --------------------------------------------------------- level + state
 

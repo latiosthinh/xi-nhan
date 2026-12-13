@@ -1590,7 +1590,7 @@ class HomeActivity : Activity(), ApiClient.Listener {
         if (!(if (nav) bindGate.allowNav(now) else bindGate.allowData(now))) return
         val sessions = liveSessions(snap)
         // Multi-PC: pins saved before the hub view were for the hub's own PC.
-        if (snap.isMultiHost) snap.hosts?.firstOrNull()?.let { settings.pins.migrateToHost(it.name) }
+        SessionPresentation.pinHostOf(sessions, snap.hosts)?.let { settings.pins.migrateToHost(it) }
         boundSessions = sessions
         boundHostName = HomePresentation.hostLabel(snap.hostName)
         // F2: ordering + grouping computed once per data change or effective-

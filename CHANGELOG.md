@@ -9,6 +9,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Keep screen on: a tap on the top-bar screen icon shows a short label beside it ("Screen always on" or "On while charging") for about 2.5 seconds, in place of the old toast. The label floats over the strip and does not move the counts.
 
+### Fixed
+
+- Pinned projects are never folded into Sleeping. Pins saved while one PC was in view are now matched to the `host/folder` keys of the groups as soon as the sessions carry their PC, not only when the hub lists several PCs.
+
 ## [0.3.1] - 2026-12-13
 
 ### Added
