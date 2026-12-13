@@ -2,15 +2,23 @@ package dev.xperia.aidock.ui
 
 import android.content.Context
 import android.content.res.ColorStateList
-import android.view.Gravity
+import android.os.Handler
+import android.os.Looper
+import android.util.TypedValue
+import android.view.View.MeasureSpec
+import android.view.View
 import android.widget.FrameLayout
 import android.widget.ImageView
+import android.widget.TextView
 import dev.xperia.aidock.R
 import dev.xperia.aidock.data.KeepScreenOn
 
-/** Toast shown after a tap; the new mode decides the wording. */
-fun keepScreenOnToast(mode: KeepScreenOn): String =
-    if (mode == KeepScreenOn.ALWAYS) "Screen stays on" else "Screen stays on while charging"
+/** Label shown beside the icon after a tap; the new mode decides the wording. */
+fun keepScreenOnLabel(mode: KeepScreenOn): String = when (mode) {
+    KeepScreenOn.ALWAYS -> "Screen always on"
+    KeepScreenOn.CHARGING -> "On while charging"
+    KeepScreenOn.NEVER -> "System timeout"
+}
 
 /** TalkBack label for the top-bar toggle, e.g. "Keep screen on: always". */
 fun keepScreenOnDescription(mode: KeepScreenOn): String = "Keep screen on: ${mode.key}"
@@ -19,7 +27,9 @@ fun keepScreenOnDescription(mode: KeepScreenOn): String = "Keep screen on: ${mod
  * Top-bar keep-screen-on toggle. A 48 dp hit target around a 14 dp screen
  * glyph (same size as the link icon). Lit (accent) for [KeepScreenOn.ALWAYS];
  * dim for charging and never. A tap moves always <-> charging (never goes to
- * always), updates the icon at once and reports the new mode via [onToggle].
+ * always), updates the icon at once, shows [keepScreenOnLabel] to the right of
+ * the icon for [LABEL_MS] and reports the new mode via [onToggle]. The label
+ * floats over the strip (it takes no space), so the counts do not move.
  * Saving the setting and applying the window flag is the owner's job.
  */
 class KeepScreenOnToggle(context: Context) : FrameLayout(context) {
@@ -27,6 +37,35 @@ class KeepScreenOnToggle(context: Context) : FrameLayout(context) {
     private val icon = ImageView(context).apply {
         setImageResource(R.drawable.ic_keep_screen_on)
         scaleType = ImageView.ScaleType.FIT_CENTER
+    }
+
+    private val label = TextView(context).apply {
+        setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11f)
+        setTextColor(Theme.TEXT2)
+        setBackgroundColor(Theme.BG)
+        maxLines = 1
+        includeFontPadding = false
+        setPadding(dpPx(4), 0, dpPx(4), 0)
+        visibility = View.GONE
+    }
+
+    /** True from a tap until the label has hidden (2.5 s, then a short fade). */
+    var labelShown: Boolean = false
+        private set
+
+    /** Text of the label; empty before the first tap. */
+    val labelText: String get() = label.text?.toString().orEmpty()
+
+    private val handler = Handler(Looper.getMainLooper())
+
+    private val hideLabel = Runnable {
+        labelShown = false
+        label.animate().cancel()
+        label.animate()
+            .alpha(0f)
+            .setDuration(FADE_MS)
+            .withEndAction { if (!labelShown) label.visibility = View.GONE }
+            .start()
     }
 
     /** Current mode; setting it re-renders the icon. */
@@ -45,15 +84,61 @@ class KeepScreenOnToggle(context: Context) : FrameLayout(context) {
     init {
         isClickable = true
         isFocusable = true
-        addView(
-            icon,
-            LayoutParams(dpPx(14), dpPx(14), Gravity.CENTER),
-        )
+        // Above the counts next to it, so the floating label is not covered.
+        elevation = dpPx(1).toFloat()
+        addView(icon)
+        addView(label)
         setOnClickListener {
             mode = mode.toggled()
+            showLabel(keepScreenOnLabel(mode))
             onToggle?.invoke(mode)
         }
         render()
+    }
+
+    private fun showLabel(text: String) {
+        handler.removeCallbacks(hideLabel)
+        label.animate().cancel()
+        label.text = text
+        label.alpha = 1f
+        label.visibility = View.VISIBLE
+        labelShown = true
+        handler.postDelayed(hideLabel, LABEL_MS)
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        setMeasuredDimension(
+            resolveSize(dpPx(48), widthMeasureSpec),
+            resolveSize(dpPx(48), heightMeasureSpec),
+        )
+        // The glyph keeps its 14 dp; the label measures at its natural width so
+        // it is never squeezed into the 48 dp hit target.
+        icon.measure(
+            MeasureSpec.makeMeasureSpec(dpPx(14), MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(dpPx(14), MeasureSpec.EXACTLY),
+        )
+        label.measure(
+            MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
+            MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
+        )
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        val cx = width / 2
+        val cy = height / 2
+        val iw = icon.measuredWidth
+        val ih = icon.measuredHeight
+        icon.layout(cx - iw / 2, cy - ih / 2, cx - iw / 2 + iw, cy - ih / 2 + ih)
+        val lh = label.measuredHeight
+        val lx = cx + iw / 2 + dpPx(4)
+        label.layout(lx, cy - lh / 2, lx + label.measuredWidth, cy - lh / 2 + lh)
+    }
+
+    override fun onDetachedFromWindow() {
+        handler.removeCallbacks(hideLabel)
+        label.animate().cancel()
+        labelShown = false
+        super.onDetachedFromWindow()
     }
 
     private fun render() {
@@ -62,4 +147,9 @@ class KeepScreenOnToggle(context: Context) : FrameLayout(context) {
     }
 
     private fun dpPx(v: Int): Int = (v * resources.displayMetrics.density + 0.5f).toInt()
+
+    private companion object {
+        const val LABEL_MS = 2_500L
+        const val FADE_MS = 250L
+    }
 }

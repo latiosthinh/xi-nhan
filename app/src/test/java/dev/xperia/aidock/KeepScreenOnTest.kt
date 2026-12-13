@@ -12,7 +12,9 @@ import dev.xperia.aidock.ui.KeepScreenOnToggle
 import dev.xperia.aidock.ui.LimitsView
 import dev.xperia.aidock.ui.Theme
 import dev.xperia.aidock.ui.keepScreenOnDescription
-import dev.xperia.aidock.ui.keepScreenOnToast
+import dev.xperia.aidock.ui.keepScreenOnLabel
+import org.robolectric.shadows.ShadowLooper
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -72,10 +74,51 @@ class KeepScreenOnTest {
     }
 
     @Test
-    fun toastAndDescriptionFollowTheNewMode() {
-        assertEquals("Screen stays on", keepScreenOnToast(KeepScreenOn.ALWAYS))
-        assertEquals("Screen stays on while charging", keepScreenOnToast(KeepScreenOn.CHARGING))
+    fun labelAndDescriptionFollowTheMode() {
+        assertEquals("Screen always on", keepScreenOnLabel(KeepScreenOn.ALWAYS))
+        assertEquals("On while charging", keepScreenOnLabel(KeepScreenOn.CHARGING))
+        assertEquals("System timeout", keepScreenOnLabel(KeepScreenOn.NEVER))
         assertEquals("Keep screen on: never", keepScreenOnDescription(KeepScreenOn.NEVER))
+    }
+
+    @Test
+    fun tapShowsTheLabelForTwoAndAHalfSecondsAndANewTapResetsIt() {
+        val toggle = KeepScreenOnToggle(app)
+        assertFalse(toggle.labelShown)
+
+        toggle.performClick() // charging -> always
+        assertTrue(toggle.labelShown)
+        assertEquals("Screen always on", toggle.labelText)
+        ShadowLooper.idleMainLooper(2_400, TimeUnit.MILLISECONDS)
+        assertTrue(toggle.labelShown)
+        ShadowLooper.idleMainLooper(200, TimeUnit.MILLISECONDS)
+        assertFalse(toggle.labelShown)
+
+        toggle.performClick() // always -> charging, timer restarts
+        assertEquals("On while charging", toggle.labelText)
+        ShadowLooper.idleMainLooper(2_000, TimeUnit.MILLISECONDS)
+        toggle.performClick() // charging -> always, a fresh 2.5 s
+        assertEquals("Screen always on", toggle.labelText)
+        ShadowLooper.idleMainLooper(2_000, TimeUnit.MILLISECONDS)
+        assertTrue(toggle.labelShown)
+        ShadowLooper.idleMainLooper(600, TimeUnit.MILLISECONDS)
+        assertFalse(toggle.labelShown)
+    }
+
+    @Test
+    fun labelIsDroppedWhenTheToggleDetaches() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val toggle = KeepScreenOnToggle(app)
+        val parent = android.widget.FrameLayout(app)
+        activity.setContentView(parent)
+        parent.addView(toggle)
+        toggle.performClick()
+        assertTrue(toggle.labelShown)
+        // Detaching cancels the pending hide; nothing fires afterwards.
+        parent.removeView(toggle)
+        assertFalse(toggle.labelShown)
+        ShadowLooper.idleMainLooper(5_000, TimeUnit.MILLISECONDS)
+        assertFalse(toggle.labelShown)
     }
 
     @Test

@@ -685,7 +685,6 @@ class HomeActivity : Activity(), ApiClient.Listener {
             onToggle = { next ->
                 settings.keepScreenOn = next
                 ChargingKeepAlive.applyState(window)
-                toast.show(keepScreenOnToast(next))
             }
         }
         strip.addView(

@@ -87,7 +87,8 @@ https://github.com/user-attachments/assets/a24b83af-10a7-400e-adf1-6180a7f68ef3
 - **Keep screen on** is the screen icon in the top bar, just left of the
   counts. It is lit when the screen stays on whenever the dock is in front
   (`always`) and dim when it stays on only while charging (`charging`, the
-  default). Tap it to switch between the two. `never` (the system screen
+  default). Tap it to switch between the two; a short label beside the icon
+  ("Screen always on" or "On while charging") shows for about 2.5 seconds. `never` (the system screen
   timeout) is set from the PC and shows dim. Night dim still applies in every
   mode. From the PC, use `scripts\Push-DockSettings.ps1 -KeepScreenOn always`.
   Pass only `-KeepScreenOn` to change the mode and leave the connection and
@@ -334,7 +335,7 @@ package `agent`, the config dir `%LOCALAPPDATA%\xperia-dock`, and the mod id
 
 ```powershell
 py -m unittest discover -s tests                  # Python suite (772 tests)
-./gradlew :app:testDebugUnitTest                  # Android/JVM suite (519 tests)
+./gradlew :app:testDebugUnitTest                  # Android/JVM suite (525 tests)
 claude plugin test tools/claude-mod/dock-limits   # mod suite (13 tests; needs the Claude Code CLI, not in CI)
 ./gradlew :app:assembleDebug                      # build the APK
 ```
