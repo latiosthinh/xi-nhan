@@ -69,7 +69,7 @@ https://github.com/user-attachments/assets/a24b83af-10a7-400e-adf1-6180a7f68ef3
 - Usage limits band and table for Claude and Codex (5-hour + weekly windows, reset times, outlook)
 - Show on PC / End on PC — focus the session’s window on your PC, or end the session
 - Sleeping projects and sessions fold into one "Sleeping" tile
-- Keep screen on: charging (default), always, or never
+- Keep screen on: a top-bar toggle (always / while charging), or never from the PC
 - Multi-PC: pair a second PC in two commands (see "More than one PC")
 - USB first (`adb reverse`), automatic Wi-Fi fallback over LAN
 - Pinned TLS with a self-signed cert and a bearer token on every request
@@ -115,6 +115,8 @@ flowchart LR
 ## Quick start
 
 All commands are PowerShell from the repo root.
+
+To skip the build, download the latest debug APK from the [GitHub Releases page](https://github.com/latiosthinh/xi-nhan/releases/latest).
 
 **1. Clone**
 
