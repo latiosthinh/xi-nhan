@@ -5,6 +5,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-14
+
 ### Changed
 
 - The keep-screen-on icon sits in the center of the top bar, and its label lines up beside it.
