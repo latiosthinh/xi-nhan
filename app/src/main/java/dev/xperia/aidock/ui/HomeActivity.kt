@@ -742,7 +742,11 @@ class HomeActivity : Activity(), ApiClient.Listener {
         // 20 dp tall (a taller box would fall outside the bar and get no
         // touches); the 14 dp glyph is centred in it. Lit = always, dim =
         // charging or never. Added last, so it sits on top of the strip.
-        val bar = FrameLayout(this)
+        val bar = FrameLayout(this).apply {
+            // The label sits past the toggle's 48 dp box; do not clip it.
+            clipChildren = false
+            clipToPadding = false
+        }
         bar.addView(strip, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         keepScreenToggle = KeepScreenOnToggle(this).apply {
             mode = settings.keepScreenOn

@@ -55,6 +55,8 @@ class KeepScreenOnToggle(context: Context) : FrameLayout(context) {
         maxLines = 1
         includeFontPadding = false
         gravity = Gravity.CENTER_VERTICAL
+        // Opaque so the label covers whatever is under it (the count strip).
+        setBackgroundColor(Theme.BG)
         visibility = GONE
     }
 
