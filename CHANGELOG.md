@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - Releases: pushing a `vX.Y.Z` tag builds a signed, R8-shrunk APK and publishes it on the Releases page with this changelog's notes (see RELEASING.md). CI also builds the release APK on every push.
+- Code: the biggest Kotlin files are split (HomePresentation, RailModels, RailGlyphViews, EndDialogView, TileDrawables, LimitsModels, LimitsBarModels), and the agent's SSE hub and certificate helpers moved to `agent/events.py` and `agent/tls_certs.py`. No behaviour change.
 
 ### Fixed
 
