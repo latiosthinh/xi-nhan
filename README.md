@@ -64,6 +64,8 @@ https://github.com/user-attachments/assets/a24b83af-10a7-400e-adf1-6180a7f68ef3
 
 - Live sessions grid with animated pixel Clawd creatures (working / background / waiting / idle)
 - **Needs-you alerts** — a blinking banner and notification card when an agent waits for approval
+- **Turn-signal flash** (optional) — the camera flash blinks like a car's indicator when an agent needs you
+- **Room-light dim and face-down quiet** — dim with the room's light; lay the phone face down to silence alerts
 - Background state for subagents and long-running tasks
 - Details / Agents / Tasks panel per session (model, tokens, context, cost, current tool)
 - Usage limits band and table for Claude and Codex (5-hour + weekly windows, reset times, outlook)
@@ -97,6 +99,12 @@ https://github.com/user-attachments/assets/a24b83af-10a7-400e-adf1-6180a7f68ef3
   mode. From the PC, use `scripts\Push-DockSettings.ps1 -KeepScreenOn always`.
   Pass only `-KeepScreenOn` to change the mode and leave the connection and
   cert alone.
+
+- **Turn-signal flash, room-light dim and face down** are in the dock's
+  Settings (hidden corner, then the PIN). The flash blinks for about 8 seconds
+  when an agent needs you, even with the screen off; any touch stops it, and
+  it stays off during the night-dim window. Room-light dim uses the night-dim
+  level. Face down silences the sound, the flash and the screen wake.
 
 ## How it works
 

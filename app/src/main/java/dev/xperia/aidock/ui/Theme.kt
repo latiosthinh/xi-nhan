@@ -113,23 +113,30 @@ object Theme {
 
     // ------------------------------------------------------------ night dim
 
-    /** Apply night-dim brightness window (enabled/start/end/level). Call onResume + tick. */
-    fun applyNightDim(window: Window, settings: Settings, nowMs: Long = System.currentTimeMillis()) {
-        val attrs = window.attributes
-        if (!settings.nightDimEnabled) {
-            if (attrs.screenBrightness != WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE) {
-                attrs.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
-                window.attributes = attrs
-            }
-            return
-        }
+    /** Whether the night-dim window covers [nowMs] (local time). */
+    fun nightNow(settings: Settings, nowMs: Long = System.currentTimeMillis()): Boolean {
         val cal = Calendar.getInstance().apply { timeInMillis = nowMs }
         val mins = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
-        val start = parseHm(settings.nightDimStart)
-        val end = parseHm(settings.nightDimEnd)
-        val inWindow = if (start <= end) mins in start until end else mins >= start || mins < end
-        val target = if (inWindow) settings.nightDimLevel.coerceIn(0.05f, 1f)
-        else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        return NightDim.inWindow(settings.nightDimEnabled, settings.nightDimStart, settings.nightDimEnd, mins)
+    }
+
+    /**
+     * Night dim (time window) and room-light dim (light sensor, [roomDark])
+     * share one brightness level. Writes the window only when it changes, so
+     * it is cheap to call from the tick.
+     */
+    fun applyNightDim(
+        window: Window,
+        settings: Settings,
+        nowMs: Long = System.currentTimeMillis(),
+        roomDark: Boolean = false,
+    ) {
+        val attrs = window.attributes
+        val target = NightDim.target(
+            nightNow = nightNow(settings, nowMs),
+            roomDark = roomDark && settings.lightDimEnabled,
+            level = settings.nightDimLevel,
+        )
         if (attrs.screenBrightness != target) {
             attrs.screenBrightness = target
             window.attributes = attrs
@@ -137,14 +144,7 @@ object Theme {
     }
 
     /** "HH:mm" → minutes since midnight; garbage → 0. */
-    fun parseHm(s: String): Int {
-        val parts = s.trim().split(':')
-        if (parts.size != 2) return 0
-        val h = parts[0].toIntOrNull() ?: return 0
-        val m = parts[1].toIntOrNull() ?: return 0
-        if (h !in 0..23 || m !in 0..59) return 0
-        return h * 60 + m
-    }
+    fun parseHm(s: String): Int = NightDim.parseHm(s)
 
     /** Landscape lock per settings (dashboard is landscape). */
     fun applyOrientation(activity: Activity, settings: Settings) {

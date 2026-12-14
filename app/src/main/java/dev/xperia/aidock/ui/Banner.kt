@@ -124,7 +124,12 @@ class Banner(
         }
     }
 
-    fun show(n: NotificationItem, isHistorical: Boolean = false, soundOn: Boolean = true): Boolean {
+    fun show(
+        n: NotificationItem,
+        isHistorical: Boolean = false,
+        soundOn: Boolean = true,
+        wake: Boolean = true,
+    ): Boolean {
         if (!ScreenStates.shouldAnnounce(isHistorical)) return false
         current = n
         clawd.setAnimation(ScreenStates.bannerAnimation(n.kind))
@@ -148,7 +153,7 @@ class Banner(
             Log.i("aidock-banner", "sound dispatch event=${n.id}")
             SoundPlayer.play(activity)
         }
-        Theme.pulseScreenOn(activity.window)
+        if (wake) Theme.pulseScreenOn(activity.window)
         return true
     }
 
@@ -204,10 +209,11 @@ object BannerHost {
         n: NotificationItem,
         soundOn: Boolean,
         isHistorical: Boolean = false,
+        wake: Boolean = true,
     ): Boolean {
         if (from !== hostActivity) return false
         val banner = hostBanner ?: return false
-        return banner.show(n, isHistorical, soundOn)
+        return banner.show(n, isHistorical, soundOn, wake)
     }
 }
 

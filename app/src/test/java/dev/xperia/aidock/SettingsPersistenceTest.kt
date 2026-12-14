@@ -50,4 +50,22 @@ class SettingsPersistenceTest {
         settings.nightDimStart = "22:00"
         assertEquals("night_dim_start", writes.last())
     }
+
+    @Test
+    fun alertAndSensorSettingsDefaultsAndPersist() {
+        val app = RuntimeEnvironment.getApplication()
+        app.getSharedPreferences("aidock_settings", Context.MODE_PRIVATE).edit().clear().commit()
+        val settings = Settings(app)
+        assertEquals(false, settings.flashOnNeedsYou)
+        assertEquals(false, settings.lightDimEnabled)
+        assertEquals(true, settings.faceDownSnooze)
+
+        settings.flashOnNeedsYou = true
+        settings.lightDimEnabled = true
+        settings.faceDownSnooze = false
+        val again = Settings(app)
+        assertEquals(true, again.flashOnNeedsYou)
+        assertEquals(true, again.lightDimEnabled)
+        assertEquals(false, again.faceDownSnooze)
+    }
 }

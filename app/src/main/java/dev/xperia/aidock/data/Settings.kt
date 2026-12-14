@@ -154,6 +154,27 @@ class Settings(context: Context) {
             if (v != nightDimLevel) prefs.edit().putFloat(KEY_NIGHT_LEVEL, v).apply()
         }
 
+    /** Blink the camera flash when an agent needs you; off by default. */
+    var flashOnNeedsYou: Boolean
+        get() = prefs.getBoolean(KEY_FLASH, false)
+        set(value) {
+            if (value != flashOnNeedsYou) prefs.edit().putBoolean(KEY_FLASH, value).apply()
+        }
+
+    /** Dim to [nightDimLevel] while the room is dark (light sensor); off by default. */
+    var lightDimEnabled: Boolean
+        get() = prefs.getBoolean(KEY_LIGHT_DIM, false)
+        set(value) {
+            if (value != lightDimEnabled) prefs.edit().putBoolean(KEY_LIGHT_DIM, value).apply()
+        }
+
+    /** Silence alerts (sound, flash, screen wake) while the phone lies face down; on by default. */
+    var faceDownSnooze: Boolean
+        get() = prefs.getBoolean(KEY_FACE_DOWN, true)
+        set(value) {
+            if (value != faceDownSnooze) prefs.edit().putBoolean(KEY_FACE_DOWN, value).apply()
+        }
+
     /** Keep-screen-on mode; default [KeepScreenOn.CHARGING]. */
     var keepScreenOn: KeepScreenOn
         get() = KeepScreenOn.parse(prefs.getString(KEY_KEEP_SCREEN_ON, null))
@@ -178,5 +199,8 @@ class Settings(context: Context) {
         private const val KEY_NIGHT_LEVEL = "night_dim_level"
         private const val KEY_PINS = "pinned_projects"
         private const val KEY_KEEP_SCREEN_ON = "keep_screen_on"
+        private const val KEY_FLASH = "flash_on_needs_you"
+        private const val KEY_LIGHT_DIM = "light_dim_enabled"
+        private const val KEY_FACE_DOWN = "face_down_snooze"
     }
 }

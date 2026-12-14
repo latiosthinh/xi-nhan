@@ -5,6 +5,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Turn-signal flash: the phone's camera flash blinks like a car's indicator (about 8 seconds) when an agent needs you, even with the screen off. Off by default; turn it on in the dock's Settings. It stays off during the night-dim window, and any touch on the dock stops it.
+- Room-light dim: with "Also dim when the room is dark" on, the light sensor dims the dock to the night-dim level while the room is dark, and brings it back when the light comes on. Off by default.
+- Face down = quiet: lay the phone face down and needs-you alerts make no sound, no flash and don't wake the screen (the banner still shows). On by default.
+
+### Fixed
+
+- Night dim now starts and ends on time while the dock stays in front. Before, it only changed when the app came back to the front.
+
 ## [0.3.4] - 2026-12-14
 
 ### Changed

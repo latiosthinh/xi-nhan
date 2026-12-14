@@ -32,6 +32,9 @@ class SettingsActivity : Activity() {
     private lateinit var portInput: EditText
     private lateinit var tokenInput: EditText
     private lateinit var soundCheck: CheckBox
+    private lateinit var flashCheck: CheckBox
+    private lateinit var faceDownCheck: CheckBox
+    private lateinit var lightDimCheck: CheckBox
     private lateinit var nightCheck: CheckBox
     private lateinit var nightStart: EditText
     private lateinit var nightEnd: EditText
@@ -84,10 +87,17 @@ class SettingsActivity : Activity() {
         // --- behavior
         soundCheck = check("Notification sound", settings.soundOn)
         root.addView(soundCheck)
+        flashCheck = check("Blink camera flash when an agent needs you", settings.flashOnNeedsYou)
+        root.addView(flashCheck)
+        root.addView(hint("Not during the night dim window. Any touch stops it."))
+        faceDownCheck = check("Face down = quiet (no sound, flash or wake)", settings.faceDownSnooze)
+        root.addView(faceDownCheck)
 
         // --- night dim
         nightCheck = check("Night dim window", settings.nightDimEnabled)
         root.addView(nightCheck)
+        lightDimCheck = check("Also dim when the room is dark (light sensor)", settings.lightDimEnabled)
+        root.addView(lightDimCheck)
         root.addView(label("Night dim start (HH:mm)"))
         nightStart = input(settings.nightDimStart, "23:00")
         root.addView(nightStart)
@@ -146,6 +156,9 @@ class SettingsActivity : Activity() {
         settings.serverPort = portInput.text.toString().toIntOrNull() ?: settings.serverPort
         settings.token = tokenInput.text.toString()
         settings.soundOn = soundCheck.isChecked
+        settings.flashOnNeedsYou = flashCheck.isChecked
+        settings.faceDownSnooze = faceDownCheck.isChecked
+        settings.lightDimEnabled = lightDimCheck.isChecked
         settings.nightDimEnabled = nightCheck.isChecked
         settings.nightDimStart = nightStart.text.toString()
         settings.nightDimEnd = nightEnd.text.toString()
@@ -162,6 +175,13 @@ class SettingsActivity : Activity() {
         textSize = 13f
         setTextColor(Theme.TEXT_DIM)
         setPadding(0, dp(12), 0, dp(4))
+    }
+
+    private fun hint(s: String): TextView = TextView(this).apply {
+        text = s
+        textSize = 12f
+        setTextColor(Theme.TEXT_DIM)
+        setPadding(dp(32), 0, 0, dp(4))
     }
 
     private fun input(value: String, hint: String): EditText = EditText(this).apply {

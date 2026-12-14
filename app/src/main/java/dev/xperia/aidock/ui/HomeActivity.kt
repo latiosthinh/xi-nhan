@@ -31,7 +31,11 @@ import dev.xperia.aidock.data.SessionState
 import dev.xperia.aidock.data.Settings
 import dev.xperia.aidock.data.Snapshot
 import dev.xperia.aidock.data.Transport
+import dev.xperia.aidock.kiosk.CameraTorch
 import dev.xperia.aidock.kiosk.ChargingKeepAlive
+import dev.xperia.aidock.kiosk.DockSensors
+import dev.xperia.aidock.kiosk.FlashBlinker
+import dev.xperia.aidock.kiosk.HandlerScheduler
 import dev.xperia.aidock.kiosk.HiddenExit
 import dev.xperia.aidock.kiosk.LockTaskController
 import java.time.Instant
@@ -419,6 +423,9 @@ class HomeActivity : Activity(), ApiClient.Listener {
     private lateinit var burnIn: Theme.BurnInGuard
     private lateinit var hiddenExit: HiddenExit
     private lateinit var keepAlive: ChargingKeepAlive
+    private lateinit var torch: CameraTorch
+    private lateinit var flash: FlashBlinker
+    private lateinit var sensors: DockSensors
 
     /** Hidden exit (C10): corner hold pops the grid level before any exit. */
     private var exitArmed = false
@@ -604,6 +611,9 @@ class HomeActivity : Activity(), ApiClient.Listener {
     private val tickRunnable = object : Runnable {
         override fun run() {
             Theme.setText(clockText, clockFmt.format(Instant.ofEpochMilli(homeWallNowMs())))
+            // The night-dim window starts and ends while the dock stays in
+            // front; before this, it only applied on resume.
+            Theme.applyNightDim(window, settings, roomDark = sensors.roomDark)
             applyBurnInShift()
             val snap = api.snapshot
             if (snap != null) {
@@ -1065,12 +1075,20 @@ class HomeActivity : Activity(), ApiClient.Listener {
         LockTaskController.enter(this)
         hiddenExit = HiddenExit(this).also { it.attach(contentFrame) }
         keepAlive = ChargingKeepAlive(this).also { it.attach() }
+
+        // Turn-signal flash for "needs you" and the room-light / face-down
+        // sensors. The camera lookup is an IPC: warm it off the main thread.
+        torch = CameraTorch(this)
+        io.execute { torch.warm() }
+        flash = FlashBlinker(torch, HandlerScheduler(handler))
+        sensors = DockSensors(this) { onSensorsChanged() }
     }
 
     override fun onResume() {
         super.onResume()
         BannerHost.register(this, banner)
-        Theme.applyNightDim(window, settings)
+        sensors.start(settings.lightDimEnabled, settings.faceDownSnooze)
+        Theme.applyNightDim(window, settings, roomDark = sensors.roomDark)
         // Re-assert immersive + lock task after returning from Settings/Home.
         LockTaskController.applyImmersive(this)
         LockTaskController.enter(this)
@@ -1116,6 +1134,8 @@ class HomeActivity : Activity(), ApiClient.Listener {
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                // Any touch means you have seen it: stop the turn signal.
+                if (flash.isBlinking) flash.stop()
                 touchDownX = ev.x
                 touchDownY = ev.y
                 lpGesture = false
@@ -1232,10 +1252,13 @@ class HomeActivity : Activity(), ApiClient.Listener {
         handler.removeCallbacks(tickRunnable)
         SharedAnimClock.clock.pause()
         BannerHost.unregister(this)
+        sensors.stop()
         super.onPause()
     }
 
     override fun onDestroy() {
+        flash.stop()
+        sensors.stop()
         handler.removeCallbacksAndMessages(null)
         io.shutdown()
         burnIn.detachAll()
@@ -1302,7 +1325,24 @@ class HomeActivity : Activity(), ApiClient.Listener {
 
     override fun onNotification(notification: NotificationItem) {
         // Routed through BannerHost: sound/wake only with a visible banner.
-        BannerHost.show(this, notification, settings.soundOn)
+        // Face down snoozes the sound, the screen wake and the flash.
+        val faceDown = sensors.faceDown
+        BannerHost.show(
+            this,
+            notification,
+            soundOn = AlertPolicy.sound(settings.soundOn, faceDown),
+            wake = AlertPolicy.wake(faceDown),
+        )
+        // The flash blinks even with the screen off: that is when it helps.
+        if (AlertPolicy.flash(notification.kind, settings.flashOnNeedsYou, faceDown, Theme.nightNow(settings))) {
+            flash.start()
+        }
+    }
+
+    /** Room went dark/bright, or the phone was turned over. */
+    private fun onSensorsChanged() {
+        Theme.applyNightDim(window, settings, roomDark = sensors.roomDark)
+        if (sensors.faceDown) flash.stop()
     }
 
     // ------------------------------------------------------------- rendering
