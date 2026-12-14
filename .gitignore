@@ -39,3 +39,7 @@ __pycache__/
 # editors
 .idea/
 .vscode/
+
+# signing keys (see RELEASING.md)
+*.jks
+*.keystore

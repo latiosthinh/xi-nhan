@@ -11,6 +11,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Room-light dim: with "Also dim when the room is dark" on, the light sensor dims the dock to the night-dim level while the room is dark, and brings it back when the light comes on. Off by default.
 - Face down = quiet: lay the phone face down and needs-you alerts make no sound, no flash and don't wake the screen (the banner still shows). On by default.
 
+### Changed
+
+- Releases: pushing a `vX.Y.Z` tag builds a signed, R8-shrunk APK and publishes it on the Releases page with this changelog's notes (see RELEASING.md). CI also builds the release APK on every push.
+
 ### Fixed
 
 - Night dim now starts and ends on time while the dock stays in front. Before, it only changed when the app came back to the front.
