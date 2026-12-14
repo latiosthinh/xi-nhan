@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - The keep-screen-on icon sits in the center of the top bar, and its label lines up beside it.
 - The keep-screen-on label sits inside the top bar. "Screen always on" shows beside the icon; switching back to charging shows nothing.
+- The top bar shows connection state as icons (connecting, reconnecting, offline) instead of the words "Offline" and "reconnecting".
 
 ## [0.3.3] - 2026-12-14
 

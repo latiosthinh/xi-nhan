@@ -6,8 +6,10 @@ import dev.xperia.aidock.data.Provider
 import dev.xperia.aidock.data.ProviderState
 import dev.xperia.aidock.data.Session
 import dev.xperia.aidock.data.SessionState
+import dev.xperia.aidock.data.Transport
 import dev.xperia.aidock.ui.HomePresentation
 import dev.xperia.aidock.ui.StateIcon
+import dev.xperia.aidock.ui.Theme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -221,6 +223,61 @@ class HomePresentationTest {
         assertEquals(0xFFE5B567.toInt(), HomePresentation.linkDotColor(ConnState.RECONNECTING))
         assertEquals(0xFFF0716B.toInt(), HomePresentation.linkDotColor(ConnState.OFFLINE))
         assertEquals(0xFFF0716B.toInt(), HomePresentation.linkDotColor(ConnState.AUTH_ERROR))
+    }
+
+    // ------------------------------------------------- link icon (top bar)
+
+    @Test
+    fun liveShowsTheTransportGlyphInTheSecondaryTint() {
+        val usb = HomePresentation.linkIconFor(ConnState.LIVE_USB, Transport.USB, live = true, dataFromHhmm = "09:41")
+        assertEquals(R.drawable.ic_transport_usb, usb.res)
+        assertEquals(Theme.TEXT2, usb.tint)
+        assertEquals("Connected over USB", usb.description)
+
+        val wifi = HomePresentation.linkIconFor(ConnState.LIVE_LAN, Transport.LAN, live = true)
+        assertEquals(R.drawable.ic_transport_wifi, wifi.res)
+        assertEquals(Theme.TEXT2, wifi.tint)
+        assertEquals("Connected over Wi-Fi", wifi.description)
+    }
+
+    @Test
+    fun connectingShowsTheSyncGlyphInAmberWithNoTime() {
+        val spec = HomePresentation.linkIconFor(ConnState.CONNECTING, Transport.NONE, live = false, dataFromHhmm = "09:41")
+        assertEquals(R.drawable.ic_link_connecting, spec.res)
+        assertEquals(Theme.AMBER, spec.tint)
+        assertEquals("Connecting", spec.description)
+    }
+
+    @Test
+    fun reconnectingShowsTheSyncGlyphInAmberWithDataTime() {
+        val spec = HomePresentation.linkIconFor(ConnState.RECONNECTING, Transport.NONE, live = false, dataFromHhmm = "09:41")
+        assertEquals(R.drawable.ic_link_connecting, spec.res)
+        assertEquals(Theme.AMBER, spec.tint)
+        assertEquals("Reconnecting, data from 09:41", spec.description)
+        assertEquals(
+            "Reconnecting",
+            HomePresentation.linkIconFor(ConnState.RECONNECTING, Transport.NONE, live = false).description,
+        )
+    }
+
+    @Test
+    fun offlineShowsTheBrokenLinkGlyphInRedWithDataTime() {
+        val spec = HomePresentation.linkIconFor(ConnState.OFFLINE, Transport.NONE, live = false, dataFromHhmm = "09:41")
+        assertEquals(R.drawable.ic_link_offline, spec.res)
+        assertEquals(Theme.RED, spec.tint)
+        assertEquals("Offline, data from 09:41", spec.description)
+        assertEquals(
+            "Offline",
+            HomePresentation.linkIconFor(ConnState.OFFLINE, Transport.NONE, live = false).description,
+        )
+    }
+
+    @Test
+    fun authErrorShowsTheOfflineGlyphLikeItsRedDot() {
+        val spec = HomePresentation.linkIconFor(ConnState.AUTH_ERROR, Transport.NONE, live = false, dataFromHhmm = "09:41")
+        assertEquals(R.drawable.ic_link_offline, spec.res)
+        assertEquals(HomePresentation.linkDotColor(ConnState.AUTH_ERROR), spec.tint)
+        assertEquals("Offline, data from 09:41", spec.description)
     }
 
     // ------------------------------------------------- cache-age preservation

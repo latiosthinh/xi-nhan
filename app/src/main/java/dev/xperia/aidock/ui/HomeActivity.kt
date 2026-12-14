@@ -90,6 +90,41 @@ object HomePresentation {
     }
 
     /**
+     * Top-bar link icon: the glyph drawable, its tint and the TalkBack
+     * description (the top bar shows no words for connection state).
+     */
+    data class LinkIcon(val res: Int, val tint: Int, val description: String)
+
+    /**
+     * Link icon for the top bar. Live shows the transport glyph (USB or
+     * Wi-Fi) in TEXT2. Connecting and reconnecting show the sync glyph in
+     * amber; offline (and auth error) shows the broken-link glyph in red,
+     * the same colours as the link dot. [dataFromHhmm] is the "HH:mm" time
+     * the last good data is from, or empty when unknown; the description adds
+     * ", data from HH:mm" for reconnecting and offline.
+     */
+    fun linkIconFor(
+        connState: ConnState,
+        transport: Transport,
+        live: Boolean,
+        dataFromHhmm: String = "",
+    ): LinkIcon {
+        val since = if (dataFromHhmm.isEmpty()) "" else ", data from $dataFromHhmm"
+        return when {
+            live && transport == Transport.USB ->
+                LinkIcon(R.drawable.ic_transport_usb, Theme.TEXT2, "Connected over USB")
+            live ->
+                LinkIcon(R.drawable.ic_transport_wifi, Theme.TEXT2, "Connected over Wi-Fi")
+            connState == ConnState.CONNECTING ->
+                LinkIcon(R.drawable.ic_link_connecting, Theme.AMBER, "Connecting")
+            connState == ConnState.RECONNECTING ->
+                LinkIcon(R.drawable.ic_link_connecting, Theme.AMBER, "Reconnecting$since")
+            else ->
+                LinkIcon(R.drawable.ic_link_offline, Theme.RED, "Offline$since")
+        }
+    }
+
+    /**
      * Header summary segments (U2): icon + COUNT for working/background/idle
      * (`done` folds into the idle count) and the needs-you glyph + word group
      * "N needs you" when > 0. Zero-count groups drop out; when EVERYTHING is
@@ -353,9 +388,7 @@ class HomeActivity : Activity(), ApiClient.Listener {
     private lateinit var hostText: TextView
     /** Multi-PC strip label ("2 PCs" / "1 of 2 PCs online"); GONE on one PC. */
     private lateinit var pcsText: TextView
-    private lateinit var linkText: TextView
     private lateinit var linkIcon: ImageView
-    private lateinit var statusText: TextView
     private lateinit var keepScreenToggle: KeepScreenOnToggle
     private lateinit var summaryStrip: LinearLayout
     private lateinit var clockText: TextView
@@ -403,7 +436,7 @@ class HomeActivity : Activity(), ApiClient.Listener {
     private var showLimits = false
     private var lastBurnInTick = Int.MIN_VALUE
 
-    /** U1: the transport glyph currently on [linkIcon] (skip re-inflate). */
+    /** U1: the link glyph currently on [linkIcon] (skip re-inflate). */
     private var boundLinkIconRes = 0
 
     /** U2: the bound summary groups + retained segments (F6: keyed rebinds). */
@@ -650,16 +683,10 @@ class HomeActivity : Activity(), ApiClient.Listener {
         }
         strip.addView(pcsText, itemParams(dp(6)))
 
-        linkText = TextView(this).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11f)
-            setTextColor(Theme.TEXT2)
-            maxLines = 1
-            fontFeatureSettings = "tnum"
-        }
-        strip.addView(linkText, itemParams(dp(6)))
-
-        // U1: live shows the transport glyph (14 dp, #9AA3AE) instead of the
-        // "USB"/"Wi-Fi" word; offline keeps the "Offline" word in [linkText].
+        // Connection state is icons only (no words): the transport glyph when
+        // live, the sync glyph while connecting / reconnecting, the broken-link
+        // glyph when offline. See [HomePresentation.linkIconFor]; the words
+        // live in the TalkBack description.
         linkIcon = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
             imageTintList = ColorStateList.valueOf(Theme.TEXT2)
@@ -668,14 +695,6 @@ class HomeActivity : Activity(), ApiClient.Listener {
             linkIcon,
             LinearLayout.LayoutParams(dp(14), dp(14)).apply { marginStart = dp(6) },
         )
-
-        statusText = TextView(this).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11f)
-            setTextColor(Theme.TEXT2)
-            maxLines = 1
-            fontFeatureSettings = "tnum"
-        }
-        strip.addView(statusText, itemParams(dp(12)))
 
         // U2: icon + count segments ("✻ 2 · >_ 1 · ☾ 12"), rebuilt only on a
         // group change; the "·" separators are plain 11 dp text.
@@ -1435,33 +1454,30 @@ class HomeActivity : Activity(), ApiClient.Listener {
         val offline = !live
         val nowMs = agentNowMs()
 
-        // strip (U1): dot + "DESK-PC" (500) + transport glyph (or the
-        // "Offline" word), the offline detail line, then sessionSummary and
-        // the clock. No "live" word — the dot carries it (green/amber/red).
+        // strip (U1): dot + "DESK-PC" (500) + link icon (transport glyph when
+        // live; sync glyph while connecting / reconnecting; broken-link glyph
+        // when offline), then sessionSummary and the clock. No words for the
+        // link state: the dot and the icon carry it, and TalkBack gets the
+        // full wording from the icon's description.
         Theme.setText(hostText, HomePresentation.hostLabel(snap?.hostName))
         bindPcCount(snap?.hosts)
-        if (live) {
-            linkText.visibility = View.GONE
-            linkIcon.visibility = View.VISIBLE
-            val usb = api.transport == Transport.USB
-            val res = if (usb) R.drawable.ic_transport_usb else R.drawable.ic_transport_wifi
-            if (boundLinkIconRes != res) {
-                boundLinkIconRes = res
-                linkIcon.setImageResource(res)
-            }
-            val desc = if (usb) "Connected over USB" else "Connected over Wi-Fi"
-            if (linkIcon.contentDescription != desc) linkIcon.contentDescription = desc
-        } else {
-            linkIcon.visibility = View.GONE
-            linkText.visibility = View.VISIBLE
-            Theme.setText(linkText, ScreenStates.OFFLINE_LABEL)
+        val anchor = time
+        val linkSpec = HomePresentation.linkIconFor(
+            connState = api.connState,
+            transport = api.transport,
+            live = live,
+            dataFromHhmm = if (live || anchor == null) "" else Format.hhmm(anchor.observedAtMs),
+        )
+        if (boundLinkIconRes != linkSpec.res) {
+            boundLinkIconRes = linkSpec.res
+            linkIcon.setImageResource(linkSpec.res)
         }
-        val status = if (live) "" else {
-            val anchor = time
-            if (anchor == null) "" else ScreenStates.offlineDetail(nowMs - anchor.observedAtMs, nowMs)
+        if (linkIcon.imageTintList?.defaultColor != linkSpec.tint) {
+            linkIcon.imageTintList = ColorStateList.valueOf(linkSpec.tint)
         }
-        statusText.visibility = if (status.isEmpty()) View.GONE else View.VISIBLE
-        Theme.setText(statusText, status)
+        if (linkIcon.contentDescription != linkSpec.description) {
+            linkIcon.contentDescription = linkSpec.description
+        }
         linkDotFill.setColor(HomePresentation.linkDotColor(api.connState))
         val primary = HomePresentation.primaryProvider(snap?.providers.orEmpty())
         bindSummary(

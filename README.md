@@ -84,6 +84,10 @@ https://github.com/user-attachments/assets/a24b83af-10a7-400e-adf1-6180a7f68ef3
   offers a new session that says hi.
 - **Sleeping**: projects and sessions idle for an hour or more fold behind one
   "Sleeping" tile. Tap it to list them. Pinned projects are never folded.
+- **Connection state** is icons only in the top bar: the USB or Wi-Fi glyph when
+  live, a sync glyph (amber) while connecting or reconnecting, and a broken-link
+  glyph (red) when offline. The dot beside them gives the same state, and the
+  icon's TalkBack description has the words ("Reconnecting, data from HH:mm").
 - **Keep screen on** is the screen icon in the center of the top bar. It is lit when the screen stays on whenever the dock is in front
   (`always`) and dim when it stays on only while charging (`charging`, the
   default). Tap it to switch between the two. Switching on shows "Screen always on"
@@ -335,7 +339,7 @@ package `agent`, the config dir `%LOCALAPPDATA%\xperia-dock`, and the mod id
 
 ```powershell
 py -m unittest discover -s tests                  # Python suite (778 tests)
-./gradlew :app:testDebugUnitTest                  # Android/JVM suite (528 tests)
+./gradlew :app:testDebugUnitTest                  # Android/JVM suite (531 tests)
 claude plugin test tools/claude-mod/dock-limits   # mod suite (13 tests; needs the Claude Code CLI, not in CI)
 ./gradlew :app:assembleDebug                      # build the APK
 ```
