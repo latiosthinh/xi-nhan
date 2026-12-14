@@ -86,8 +86,9 @@ https://github.com/user-attachments/assets/a24b83af-10a7-400e-adf1-6180a7f68ef3
   "Sleeping" tile. Tap it to list them. Pinned projects are never folded.
 - **Keep screen on** is the screen icon in the center of the top bar. It is lit when the screen stays on whenever the dock is in front
   (`always`) and dim when it stays on only while charging (`charging`, the
-  default). Tap it to switch between the two; a short label beside the icon
-  ("Screen always on" or "On while charging") shows for about 2.5 seconds. `never` (the system screen
+  default). Tap it to switch between the two. Switching on shows "Screen always on"
+  inside the bar, beside the icon, for about 2.5 seconds; switching back to
+  charging shows nothing. `never` (the system screen
   timeout) is set from the PC and shows dim. Night dim still applies in every
   mode. From the PC, use `scripts\Push-DockSettings.ps1 -KeepScreenOn always`.
   Pass only `-KeepScreenOn` to change the mode and leave the connection and

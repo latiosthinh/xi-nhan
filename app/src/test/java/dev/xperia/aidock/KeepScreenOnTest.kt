@@ -6,14 +6,16 @@ import android.view.WindowManager
 import dev.xperia.aidock.data.KeepScreenOn
 import dev.xperia.aidock.data.Settings
 import dev.xperia.aidock.kiosk.ChargingKeepAlive
+import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.TextView
 import dev.xperia.aidock.ui.KeepScreenOnToggle
 import dev.xperia.aidock.ui.LimitsView
 import dev.xperia.aidock.ui.Theme
 import dev.xperia.aidock.ui.keepScreenOnDescription
 import dev.xperia.aidock.ui.keepScreenOnLabel
-import dev.xperia.aidock.ui.labelOrigin
 import org.robolectric.shadows.ShadowLooper
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
@@ -77,8 +79,8 @@ class KeepScreenOnTest {
     @Test
     fun labelAndDescriptionFollowTheMode() {
         assertEquals("Screen always on", keepScreenOnLabel(KeepScreenOn.ALWAYS))
-        assertEquals("On while charging", keepScreenOnLabel(KeepScreenOn.CHARGING))
-        assertEquals("System timeout", keepScreenOnLabel(KeepScreenOn.NEVER))
+        assertEquals("", keepScreenOnLabel(KeepScreenOn.CHARGING))
+        assertEquals("", keepScreenOnLabel(KeepScreenOn.NEVER))
         assertEquals("Keep screen on: never", keepScreenOnDescription(KeepScreenOn.NEVER))
     }
 
@@ -86,6 +88,7 @@ class KeepScreenOnTest {
     fun tapShowsTheLabelForTwoAndAHalfSecondsAndANewTapResetsIt() {
         val toggle = KeepScreenOnToggle(app)
         assertFalse(toggle.labelShown)
+        assertEquals("", toggle.labelText)
 
         toggle.performClick() // charging -> always
         assertTrue(toggle.labelShown)
@@ -94,9 +97,11 @@ class KeepScreenOnTest {
         assertTrue(toggle.labelShown)
         ShadowLooper.idleMainLooper(200, TimeUnit.MILLISECONDS)
         assertFalse(toggle.labelShown)
+        assertEquals("", toggle.labelText)
 
-        toggle.performClick() // always -> charging, timer restarts
-        assertEquals("On while charging", toggle.labelText)
+        toggle.performClick() // always -> charging: nothing shown at once
+        assertFalse(toggle.labelShown)
+        assertEquals("", toggle.labelText)
         ShadowLooper.idleMainLooper(2_000, TimeUnit.MILLISECONDS)
         toggle.performClick() // charging -> always, a fresh 2.5 s
         assertEquals("Screen always on", toggle.labelText)
@@ -156,24 +161,32 @@ class KeepScreenOnTest {
     }
 
     @Test
-    fun labelSitsRightOfTheGlyphAndCentredOnItsMiddle() {
-        // glyph 14 px at (100, 50); label 60 x 20; gap 5 px; screen 640 wide
-        val (x, y) = labelOrigin(100, 50, 14, 14, 60, 20, screenWidth = 640, gapPx = 5)
-        assertEquals(119, x) // glyph right edge 114 + gap 5
-        assertEquals(47, y) // glyph centre 57, minus half the label height (10)
-    }
+    fun labelSitsInsideTheBarRightOfTheGlyphOnTheCentreLine() {
+        val density = app.resources.displayMetrics.density
+        fun dp(v: Int) = (v * density + 0.5f).toInt()
+        val toggle = KeepScreenOnToggle(app)
+        val bar = FrameLayout(app)
+        bar.addView(toggle, FrameLayout.LayoutParams(dp(48), dp(20), Gravity.CENTER))
+        bar.measure(
+            View.MeasureSpec.makeMeasureSpec(dp(360), View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(dp(20), View.MeasureSpec.EXACTLY),
+        )
+        bar.layout(0, 0, dp(360), dp(20))
+        toggle.performClick() // charging -> always: label shows
+        val icon = toggle.getChildAt(0)
+        val label = toggle.getChildAt(1) as TextView
 
-    @Test
-    fun labelFlipsToTheLeftWhenTheRightSideRunsOffScreen() {
-        val (x, y) = labelOrigin(600, 50, 14, 14, 60, 20, screenWidth = 640, gapPx = 5)
-        assertEquals(535, x) // glyph left 600 - gap 5 - label 60
-        assertEquals(47, y)
-    }
-
-    @Test
-    fun flippedLabelNeverStartsOffTheLeftEdge() {
-        val (x, _) = labelOrigin(10, 50, 14, 14, 700, 20, screenWidth = 640, gapPx = 5)
-        assertEquals(0, x)
+        assertEquals("Screen always on", label.text.toString())
+        assertEquals(dp(14), icon.width)
+        assertEquals(dp(14), icon.height)
+        // glyph stays centred in the 48 x 20 dp toggle, and so in the bar
+        assertEquals(dp(24), (icon.left + icon.right) / 2)
+        assertEquals(dp(10), (icon.top + icon.bottom) / 2)
+        // label starts 6 dp right of the glyph, is as tall as the bar and
+        // its text centre is the bar's centre line
+        assertEquals(icon.right + dp(6), label.left)
+        assertEquals(dp(20), label.height)
+        assertEquals(dp(10), (label.top + label.bottom) / 2)
     }
 
     @Test
