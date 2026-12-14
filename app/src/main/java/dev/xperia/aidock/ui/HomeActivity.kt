@@ -100,6 +100,9 @@ class HomeActivity : Activity(), ApiClient.Listener {
 
     /** Hidden exit (C10): corner hold pops the grid level before any exit. */
     private var exitArmed = false
+
+    /** Language the views were built in; onResume recreates when it changes. */
+    private var builtLang: Lang = Lang.EN
     private val exitFire = Runnable {
         exitArmed = false
         // F2: back is navigation — never coalesced away.
@@ -146,7 +149,7 @@ class HomeActivity : Activity(), ApiClient.Listener {
             return
         }
         val online = all.count { it.online }
-        Theme.setText(pcsText, if (online == all.size) "${all.size} PCs" else "$online of ${all.size} PCs online")
+        Theme.setText(pcsText, if (online == all.size) I18n.t.pcs(all.size) else I18n.t.pcsOnline(online, all.size))
         pcsText.setTextColor(if (online == all.size) Theme.TEXT2 else Theme.TEXT3)
         pcsText.visibility = View.VISIBLE
     }
@@ -165,12 +168,12 @@ class HomeActivity : Activity(), ApiClient.Listener {
         }
         val all = hosts.orEmpty()
         val online = all.count { it.online }
-        Theme.setText(headerHost, "on $projectHost")
+        Theme.setText(headerHost, I18n.t.onHost(projectHost))
         headerHost.visibility = View.VISIBLE
-        val text = if (online == all.size) "${all.size} PCs" else "$online of ${all.size} PCs online"
+        val text = if (online == all.size) I18n.t.pcs(all.size) else I18n.t.pcsOnline(online, all.size)
         Theme.setText(headerPcs, text)
         headerPcs.setTextColor(if (online == all.size) Theme.TEXT2 else Theme.TEXT3)
-        headerPcs.tooltipText = "$online of ${all.size} PCs online"
+        headerPcs.tooltipText = I18n.t.pcsOnline(online, all.size)
         headerPcs.visibility = View.VISIBLE
     }
 
@@ -310,6 +313,10 @@ class HomeActivity : Activity(), ApiClient.Listener {
         DebugThreads.installStrictMode()
         super.onCreate(savedInstanceState)
         settings = Settings(this)
+        // UI language before any view is built. This reads prefs on the main
+        // thread; onResume's night-dim read would block on the same load.
+        I18n.apply(settings.language)
+        builtLang = I18n.lang
         LockTaskController.applyImmersive(this)
         // F12: initial persisted state loads OFF the main thread — the first
         // prefs get blocks on the disk read + XML parse. Pairing unchanged
@@ -460,7 +467,7 @@ class HomeActivity : Activity(), ApiClient.Listener {
                 setStroke(dp(1), Theme.SECTION_RULE)
             }
             setPadding(dp(5), 0, dp(9), 0)
-            contentDescription = "Back to all projects"
+            contentDescription = I18n.t.backToAllProjects
             addView(
                 View(context).apply {
                     background = ChevronDrawable(
@@ -477,7 +484,7 @@ class HomeActivity : Activity(), ApiClient.Listener {
                     setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11f)
                     setTextColor(BACK_PILL_TEXT)
                     maxLines = 1
-                    text = "Projects"
+                    text = I18n.t.projectsTitle
                 }.also { backPillText = it },
                 LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -770,6 +777,10 @@ class HomeActivity : Activity(), ApiClient.Listener {
         handler.removeCallbacks(tickRunnable)
         handler.post(tickRunnable)
         SharedAnimClock.clock.resume()
+        // Language changed in Settings (or pushed from the PC): rebuild once
+        // so the fixed labels built in onCreate follow it too.
+        I18n.apply(settings.language)
+        if (I18n.lang != builtLang) recreate()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -1370,7 +1381,7 @@ class HomeActivity : Activity(), ApiClient.Listener {
             // The sleeping list's back goes to the project's Sessions level.
             Theme.setText(
                 backPillText,
-                if (gridState.level is SessionPresentation.GridLevel.SleepingSessions) model.projectLabel else "Projects",
+                if (gridState.level is SessionPresentation.GridLevel.SleepingSessions) model.projectLabel else I18n.t.projectsTitle,
             )
             rail.bindSession(sel, boundHostName, nowMs, offline)
             boundOpenTarget = sel
@@ -1408,7 +1419,7 @@ class HomeActivity : Activity(), ApiClient.Listener {
                 Theme.setText(headerName, model.projectLabel)
                 Theme.setText(headerSummary, model.projectSummary)
                 bindHeaderHosts(null, snap.hosts)
-                Theme.setText(backPillText, "Projects")
+                Theme.setText(backPillText, I18n.t.projectsTitle)
             }
             val group = groups.firstOrNull { it.name == selProject }
             rail.bindProject(

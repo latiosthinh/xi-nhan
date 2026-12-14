@@ -77,7 +77,7 @@ fun resetsCell(
 ): String {
     if (resetMs == null) return "—"
     if (resetMs <= nowMs) return RESET_NOTE
-    return "${Format.hhmm(resetMs, zone)} · in ${limitCountdown(resetMs, nowMs)}"
+    return I18n.t.resetAt(Format.hhmm(resetMs, zone), limitCountdown(resetMs, nowMs))
 }
 
 /** "$156.11" / "$1,335.00" / "$0.00" / "—" (unpriced). B7: always 2 decimals. */
@@ -91,7 +91,7 @@ fun costAmt(usd: Double?): String {
 }
 
 fun costLine(todayUsd: Double?, sevenUsd: Double?): String =
-    "${costAmt(todayUsd)} today · ${costAmt(sevenUsd)} last 7 days"
+    I18n.t.spendLine(costAmt(todayUsd), costAmt(sevenUsd))
 
 /**
  * B11, one line exactly: "avg $1.68/day · today above avg" (today >= avg) or
@@ -101,15 +101,15 @@ fun avgLineText(avgUsd: Double?, todayUsd: Double?): String {
     if (avgUsd == null) return ""
     val avg = costAmt(avgUsd)
     return when {
-        todayUsd == null -> "avg $avg/day"
-        todayUsd >= avgUsd -> "avg $avg/day · today above avg"
-        else -> "avg $avg/day · today below avg"
+        todayUsd == null -> I18n.t.avgPerDay(avg)
+        todayUsd >= avgUsd -> "${I18n.t.avgPerDay(avg)} · ${I18n.t.todayAboveAvg}"
+        else -> "${I18n.t.avgPerDay(avg)} · ${I18n.t.todayBelowAvg}"
     }
 }
 
 /** G21: "as of 19:31" marker (device-local time); the view always shows it when known. */
 fun asOfText(lastSuccessAtMs: Long?, zone: ZoneId = ZoneId.systemDefault()): String? =
-    lastSuccessAtMs?.let { "as of ${Format.hhmm(it, zone)}" }
+    lastSuccessAtMs?.let { I18n.t.asOf(Format.hhmm(it, zone)) }
 
 /** Pace-caption grey (the only colour outside the approved palette). */
 val PACE_GREY = 0xFF98A1AC.toInt()
@@ -238,7 +238,7 @@ fun outlook(usedPercent: Double, elapsedPercent: Double?, fullIn: String? = null
     }
     if (projected != null && projected >= 100.0) {
         return Outlook(
-            text = if (fullIn != null) "Runs out in ~$fullIn" else "Runs out",
+            text = if (fullIn != null) I18n.t.runsOutIn(fullIn) else I18n.t.runsOut,
             color = Theme.RED,
             projected = projected,
             hitsLimit = true,
@@ -246,9 +246,9 @@ fun outlook(usedPercent: Double, elapsedPercent: Double?, fullIn: String? = null
     }
     if (elapsedPercent == null) return Outlook("", Theme.TEXT2, null, false)
     val (text, color) = when {
-        usedPercent > elapsedPercent + 8 -> "Burning fast" to Theme.AMBER
-        usedPercent < elapsedPercent - 15 -> "Plenty left" to Theme.TEXT2
-        else -> "On pace" to Theme.GREEN
+        usedPercent > elapsedPercent + 8 -> I18n.t.burningFast to Theme.AMBER
+        usedPercent < elapsedPercent - 15 -> I18n.t.plentyLeft to Theme.TEXT2
+        else -> I18n.t.onPace to Theme.GREEN
     }
     return Outlook(text, color, projected, false)
 }
@@ -336,14 +336,14 @@ fun meterRow(
         statusText = o.text,
         statusColor = o.color,
         resetsText = if (resetMs == null) "—"
-        else "resets ${Format.hhmm(resetMs, zone)} · ${limitCountdown(resetMs, nowMs)}",
+        else I18n.t.resets(Format.hhmm(resetMs, zone), limitCountdown(resetMs, nowMs)),
         projectedPercent = if (canProject) o.projected?.coerceIn(0.0, 100.0) else null,
         pacePercent = l.elapsedPercent?.coerceIn(0.0, 100.0),
-        captionLeft = l.elapsedPercent?.let { "even pace ${it.roundToInt()}%" } ?: "",
+        captionLeft = l.elapsedPercent?.let { I18n.t.evenPace("${it.roundToInt()}%") } ?: "",
         captionRight = when {
             !canProject -> ""
-            o.hitsLimit -> "limit hit before reset"
-            else -> "~${Math.round(o.projected!!)}% at reset"
+            o.hitsLimit -> I18n.t.limitHitBeforeReset
+            else -> I18n.t.atReset("${Math.round(o.projected!!)}%")
         },
         captionRightColor = if (o.hitsLimit && canProject) Theme.RED else Theme.TEXT3,
         hitsLimit = o.hitsLimit && canProject,
@@ -376,7 +376,7 @@ fun barChart(dayCosts: List<Double?>?): BarChart {
 
 /** Six single-letter weekday labels, oldest first; index 6 is today. */
 fun dayLetters(nowMs: Long, zone: ZoneId = ZoneId.systemDefault()): List<String> {
-    val letters = listOf("S", "M", "T", "W", "T", "F", "S")
+    val letters = I18n.t.dayLetters
     val todayIdx = ZonedDateTime.ofInstant(Instant.ofEpochMilli(nowMs), zone).dayOfWeek.value % 7
     return (6 downTo 1).map { d -> letters[(todayIdx - d + 7) % 7] }
 }
@@ -496,7 +496,7 @@ fun slideFields(p: Provider, nowMs: Long, dimUpdated: Boolean): SlideFields {
     return SlideFields(
         name = p.displayName,
         plan = p.planLabel.orEmpty(),
-        updated = freshMs?.let { "updated ${Format.ago(it, nowMs)}" }.orEmpty(),
+        updated = freshMs?.let { I18n.t.updated(Format.ago(it, nowMs)) }.orEmpty(),
         updatedDim = dimUpdated,
         todayText = costAmt(p.totals.today.costUsd),
         sevenText = costAmt(p.totals.sevenDay.costUsd),
@@ -505,7 +505,7 @@ fun slideFields(p: Provider, nowMs: Long, dimUpdated: Boolean): SlideFields {
             dayCosts = p.totals.dayCosts.orEmpty(),
             accent = Theme.providerAccent(p.id),
             labels = dayLetters(nowMs),
-            avgText = avg?.let { "avg ${costAmt(it)}" } ?: "",
+            avgText = avg?.let { I18n.t.avg(costAmt(it)) } ?: "",
             todayText = costAmt(today).takeIf { today != null } ?: "",
         ),
     )

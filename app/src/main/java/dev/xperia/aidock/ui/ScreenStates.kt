@@ -7,19 +7,36 @@ import java.time.ZoneId
 
 object ScreenStates {
 
-    const val OFFLINE_LABEL = "Offline"
+    val OFFLINE_LABEL: String get() = I18n.t.offline
 
     fun offlineDetail(
         lastGoodAgeMs: Long,
         nowMs: Long,
         zone: ZoneId = ZoneId.systemDefault(),
-    ): String = "data from ${Format.hhmm(nowMs - lastGoodAgeMs, zone)} · reconnecting"
+    ): String = I18n.t.offlineDetail(Format.hhmm(nowMs - lastGoodAgeMs, zone))
 
-    enum class EmptyState(val title: String, val hint: String) {
-        NOT_CONNECTED("Not connected", "Pairing token missing. Run Install-Dock on the PC."),
-        WAITING_FOR_PC("Waiting for DESK-PC", "Start the dock agent on the PC."),
-        NO_SESSIONS("No Claude sessions yet", "Start Claude Code on the PC."),
-        NONE("", ""),
+    enum class EmptyState {
+        NOT_CONNECTED,
+        WAITING_FOR_PC,
+        NO_SESSIONS,
+        NONE,
+        ;
+
+        val title: String
+            get() = when (this) {
+                NOT_CONNECTED -> I18n.t.notConnectedTitle
+                WAITING_FOR_PC -> I18n.t.waitingForPcTitle("DESK-PC")
+                NO_SESSIONS -> I18n.t.noSessionsTitle
+                NONE -> ""
+            }
+
+        val hint: String
+            get() = when (this) {
+                NOT_CONNECTED -> I18n.t.notConnectedHint
+                WAITING_FOR_PC -> I18n.t.waitingForPcHint
+                NO_SESSIONS -> I18n.t.noSessionsHint
+                NONE -> ""
+            }
     }
 
     /**
@@ -53,8 +70,8 @@ object ScreenStates {
     }
 
     fun bannerTitle(n: NotificationItem): String = when (n.kind) {
-        NotificationKind.WAITING -> "${n.project} needs your approval"
-        NotificationKind.FINISHED -> "${n.project} finished"
+        NotificationKind.WAITING -> I18n.t.bannerNeedsYou(n.project)
+        NotificationKind.FINISHED -> I18n.t.bannerFinished(n.project)
     }
 
     fun bannerDetail(n: NotificationItem): String = n.activity.orEmpty()

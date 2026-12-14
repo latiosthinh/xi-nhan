@@ -51,7 +51,7 @@ class Banner(
     }
 
     private val nowText = TextView(activity).apply {
-        text = "now"
+        text = I18n.t.bannerNow
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
         setTextColor(Theme.TEXT)
         maxLines = 1
@@ -60,7 +60,7 @@ class Banner(
     }
 
     private val tapHint = TextView(activity).apply {
-        text = "Tap to see it"
+        text = I18n.t.bannerTapHint
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
         setTextColor(Theme.TEXT2)
         maxLines = 1

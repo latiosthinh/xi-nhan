@@ -66,6 +66,7 @@ https://github.com/user-attachments/assets/a24b83af-10a7-400e-adf1-6180a7f68ef3
 - **Needs-you alerts** — a blinking banner and notification card when an agent waits for approval
 - **Turn-signal flash** (optional) — the camera flash blinks like a car's indicator when an agent needs you
 - **Room-light dim and face-down quiet** — dim with the room's light; lay the phone face down to silence alerts
+- **English or Tiếng Việt** — the dock follows the phone's language, or pick one in Settings or with `Push-DockSettings.ps1 -Language`
 - Background state for subagents and long-running tasks
 - Details / Agents / Tasks panel per session (model, tokens, context, cost, current tool)
 - Usage limits band and table for Claude and Codex (5-hour + weekly windows, reset times, outlook)
@@ -105,6 +106,12 @@ https://github.com/user-attachments/assets/a24b83af-10a7-400e-adf1-6180a7f68ef3
   when an agent needs you, even with the screen off; any touch stops it, and
   it stays off during the night-dim window. Room-light dim uses the night-dim
   level. Face down silences the sound, the flash and the screen wake.
+
+- **Language:** the dock follows the phone's language (Vietnamese phones get
+  Tiếng Việt). To pick one, use Settings > Language on the dock, or run
+  `.\scripts\Push-DockSettings.ps1 -Language vi` (`auto`, `en` or `vi`) on
+  the PC. Like `-KeepScreenOn`, passing only `-Language` leaves the
+  connection and cert alone.
 
 ## How it works
 

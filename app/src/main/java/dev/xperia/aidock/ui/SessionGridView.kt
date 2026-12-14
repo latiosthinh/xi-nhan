@@ -430,7 +430,7 @@ class SessionGridView @JvmOverloads constructor(
                 strokeDp = ACTION_PIN_STROKE_DP,
                 density = resources.displayMetrics.density,
             )
-            val group = "${t.title} actions"
+            val group = I18n.t.actionsFor(t.title)
             if (cell.desc != group) {
                 cell.desc = group
                 cell.root.contentDescription = group
@@ -822,9 +822,9 @@ class SessionGridView @JvmOverloads constructor(
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f),
             )
         }
-        actionButton(c.actionPin, c.actionPinIcon, c.actionPinLabel, "Pin")
-        actionButton(c.actionShow, c.actionShowIcon, c.actionShowLabel, "Show on PC")
-        actionButton(c.actionSessions, c.actionSessionsIcon, c.actionSessionsLabel, "Sessions")
+        actionButton(c.actionPin, c.actionPinIcon, c.actionPinLabel, I18n.t.pin)
+        actionButton(c.actionShow, c.actionShowIcon, c.actionShowLabel, I18n.t.actionShowOnPc)
+        actionButton(c.actionSessions, c.actionSessionsIcon, c.actionSessionsLabel, I18n.t.actionSessions)
         c.actionPinIcon.rotation = 35f // v6: the pin path rotated 35deg
         c.actionShowIcon.background = MonitorPlayDrawable(Theme.TEXT, 2f, density)
         c.actionSessionsIcon.background = SessionsGlyphDrawable(Theme.TEXT, 2.2f, density)

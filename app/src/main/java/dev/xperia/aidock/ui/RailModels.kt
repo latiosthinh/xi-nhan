@@ -40,7 +40,7 @@ import android.view.ViewGroup
 data class RailStat(val label: String, val value: String, val chips: List<RailChip> = emptyList())
 
 /** C7 stat-cell labels in grid order (row-major, 2 columns). */
-val RAIL_STAT_LABELS = listOf("Model", "Started", "Turn", "Tokens", "Context", "Cost")
+val RAIL_STAT_LABELS: List<String> get() = I18n.t.railStatLabels
 
 /**
  * Stat cells in C7 order — Model (no "claude-" prefix), Started, Turn,
@@ -92,8 +92,8 @@ const val RAIL_TABS_CONTENT_TOP_GAP_DP = 11
 
 /** G26 eyebrow (9 sp bold uppercase, 0.12 em tracking, orange, 3 dp to the title). */
 const val RAIL_EYEBROW_SP = 9f
-const val RAIL_EYEBROW_PROJECT = "PROJECT"
-const val RAIL_EYEBROW_SESSION = "SESSION"
+val RAIL_EYEBROW_PROJECT: String get() = I18n.t.eyebrowProject
+val RAIL_EYEBROW_SESSION: String get() = I18n.t.eyebrowSession
 
 /** G26: the whole panel dims like the tiles when the link is down. */
 const val OFFLINE_PANEL_ALPHA = 0.6f
@@ -187,14 +187,14 @@ fun sessionChips(sessions: List<Session>, nowMs: Long): List<RailChip> {
     }
     val chips = ArrayList<RailChip>(5)
     if (needsYou > 0) {
-        chips.add(RailChip("$needsYou", CHIP_NEEDS_YOU, 500, StateIcon.NEEDS_YOU, "$needsYou needs you"))
+        chips.add(RailChip("$needsYou", CHIP_NEEDS_YOU, 500, StateIcon.NEEDS_YOU, I18n.t.summaryNeedsYou(needsYou)))
     }
-    if (working > 0) chips.add(RailChip("$working", CHIP_WORKING, 400, StateIcon.WORKING, "$working working"))
+    if (working > 0) chips.add(RailChip("$working", CHIP_WORKING, 400, StateIcon.WORKING, I18n.t.summaryWorking(working)))
     if (background > 0) {
-        chips.add(RailChip("$background", CHIP_BACKGROUND, 400, StateIcon.BACKGROUND, "$background background"))
+        chips.add(RailChip("$background", CHIP_BACKGROUND, 400, StateIcon.BACKGROUND, I18n.t.summaryBackground(background)))
     }
-    if (done > 0) chips.add(RailChip("$done done", CHIP_DONE, 400))
-    if (idle > 0) chips.add(RailChip("$idle", CHIP_IDLE, 400, StateIcon.IDLE, "$idle idle"))
+    if (done > 0) chips.add(RailChip(I18n.t.summaryDone(done), CHIP_DONE, 400))
+    if (idle > 0) chips.add(RailChip("$idle", CHIP_IDLE, 400, StateIcon.IDLE, I18n.t.summaryIdle(idle)))
     return chips
 }
 
@@ -237,14 +237,14 @@ fun railTabs(open: RailTab, agentsCount: Int, tasksCount: Int): RailTabsModel {
             selected = open == tab,
             enabled = enabled,
             pillText = if (tab == RailTab.DETAILS || count == 0) null else count.toString(),
-            contentDescription = if (enabled) aria else "$aria (disabled)",
+            contentDescription = if (enabled) aria else I18n.t.disabled(aria),
         )
     }
     return RailTabsModel(
         listOf(
-            one(RailTab.DETAILS, "Details", 0, "Details"),
-            one(RailTab.AGENTS, "Agents", agentsCount, "Subagents: $agentsCount running"),
-            one(RailTab.TASKS, "Tasks", tasksCount, "Background tasks: $tasksCount running"),
+            one(RailTab.DETAILS, I18n.t.tabDetails, 0, I18n.t.tabDetails),
+            one(RailTab.AGENTS, I18n.t.tabAgents, agentsCount, I18n.t.agentsRunning(agentsCount)),
+            one(RailTab.TASKS, I18n.t.tabTasks, tasksCount, I18n.t.tasksRunning(tasksCount)),
         ),
         open,
     )
@@ -342,8 +342,8 @@ fun bgRows(sessions: List<Session>, agents: Boolean, nowMs: Long): BgRowsModel {
                         title = head + t.title,
                         model = null,
                         timeText = if (monitor) {
-                            "stops in " + Format.compactRemaining(
-                                bgRemainingS(t.expiresInS, bg.observedAtMs, nowMs),
+                            I18n.t.stopsIn(
+                                Format.compactRemaining(bgRemainingS(t.expiresInS, bg.observedAtMs, nowMs)),
                             )
                         } else {
                             Format.compactDuration(bgElapsedS(t.elapsedS, bg.observedAtMs, nowMs))
@@ -357,7 +357,7 @@ fun bgRows(sessions: List<Session>, agents: Boolean, nowMs: Long): BgRowsModel {
     val total = out.size
     val shown = out.subList(0, minOf(total, MAX_BG_ROWS)).toList()
     val more = total - shown.size
-    return BgRowsModel(shown, total, if (more > 0) "+$more more running" else null)
+    return BgRowsModel(shown, total, if (more > 0) I18n.t.moreRunning(more) else null)
 }
 
 /**
@@ -409,7 +409,7 @@ fun statusSpanWriteNeeded(prev: StatusSpan?, next: StatusSpan): Boolean = prev !
 // ------------------------------------------------------------- G8 project panel
 
 /** G8 project-panel stat labels in grid order (row-major, 2 columns). */
-val PROJECT_STAT_LABELS = listOf("Sessions", "Last active", "Tokens", "Cost", "Model", "Started")
+val PROJECT_STAT_LABELS: List<String> get() = I18n.t.projectStatLabels
 
 /**
  * G8 project header status line: "N sessions · <State of top session> ·
@@ -427,7 +427,7 @@ data class ProjectStatus(
 )
 
 fun projectStatusPre(p: ProjectStatus): String =
-    if (p.count > 1) "${p.count} sessions · " else ""
+    if (p.count > 1) I18n.t.sessionsPrefix(p.count) else ""
 
 fun projectStatusText(p: ProjectStatus): String =
     "${projectStatusPre(p)}${p.label} · ${p.agoText}"
@@ -507,12 +507,12 @@ fun startedMinText(sessions: List<Session>, zone: java.time.ZoneId): String {
 
 // ------------------------------------------------------ new-session dialog
 
-const val NEW_DIALOG_TITLE = "Start a new session?"
-const val NEW_DIALOG_CONFIRM = "Start"
+val NEW_DIALOG_TITLE: String get() = I18n.t.newDialogTitle
+val NEW_DIALOG_CONFIRM: String get() = I18n.t.newDialogConfirm
 
 /** Sub-line: "<project> on <host>: opens Claude Code there and says hi." */
 fun newDialogSub(project: String, hostName: String?): String =
-    "$project on ${HomePresentation.hostLabel(hostName)}: opens Claude Code there and says hi."
+    I18n.t.newDialogSub(project, HomePresentation.hostLabel(hostName))
 
 /**
  * "Start a new session?" state machine: armed by a tap that found the session's
@@ -555,15 +555,14 @@ class NewSessionDialog {
 
 /** Title: "End this session on DESK-PC?" with the real host name when known. */
 fun endDialogTitle(hostName: String?): String =
-    "End this session on ${HomePresentation.hostLabel(hostName)}?"
+    I18n.t.endDialogTitle(HomePresentation.hostLabel(hostName))
 
 /** Sub-line: "<session title> · <project>". */
 fun endDialogSub(title: String, project: String): String = "$title · $project"
 
-const val END_DIALOG_BODY =
-    "Claude Code stops for this session and it leaves the list. Unsaved work in the session is lost."
-const val END_DIALOG_CONFIRM = "End session"
-const val END_DIALOG_CANCEL = "Cancel"
+val END_DIALOG_BODY: String get() = I18n.t.endDialogBody
+val END_DIALOG_CONFIRM: String get() = I18n.t.endDialogConfirm
+val END_DIALOG_CANCEL: String get() = I18n.t.endDialogCancel
 
 /**
  * G8 modal end dialog state machine: armed by an End tap (holding the target

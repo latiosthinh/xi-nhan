@@ -113,18 +113,18 @@ object HomePresentation {
         live: Boolean,
         dataFromHhmm: String = "",
     ): LinkIcon {
-        val since = if (dataFromHhmm.isEmpty()) "" else ", data from $dataFromHhmm"
+        val since = if (dataFromHhmm.isEmpty()) "" else I18n.t.linkSince(dataFromHhmm)
         return when {
             live && transport == Transport.USB ->
-                LinkIcon(R.drawable.ic_transport_usb, Theme.TEXT2, "Connected over USB")
+                LinkIcon(R.drawable.ic_transport_usb, Theme.TEXT2, I18n.t.linkUsb)
             live ->
-                LinkIcon(R.drawable.ic_transport_wifi, Theme.TEXT2, "Connected over Wi-Fi")
+                LinkIcon(R.drawable.ic_transport_wifi, Theme.TEXT2, I18n.t.linkWifi)
             connState == ConnState.CONNECTING ->
-                LinkIcon(R.drawable.ic_link_connecting, Theme.AMBER, "Connecting")
+                LinkIcon(R.drawable.ic_link_connecting, Theme.AMBER, I18n.t.linkConnecting)
             connState == ConnState.RECONNECTING ->
-                LinkIcon(R.drawable.ic_link_connecting, Theme.AMBER, "Reconnecting$since")
+                LinkIcon(R.drawable.ic_link_connecting, Theme.AMBER, I18n.t.linkReconnecting + since)
             else ->
-                LinkIcon(R.drawable.ic_link_offline, Theme.RED, "Offline$since")
+                LinkIcon(R.drawable.ic_link_offline, Theme.RED, I18n.t.offline + since)
         }
     }
 
@@ -155,16 +155,17 @@ object HomePresentation {
         }
         val groups = ArrayList<SummaryGroup>(4)
         if (needsYou > 0) {
-            groups.add(SummaryGroup(StateIcon.NEEDS_YOU, "$needsYou needs you", "$needsYou needs you"))
+            val t = I18n.t.summaryNeedsYou(needsYou)
+            groups.add(SummaryGroup(StateIcon.NEEDS_YOU, t, t))
         }
-        if (working > 0) groups.add(SummaryGroup(StateIcon.WORKING, "$working", "$working working"))
-        if (background > 0) groups.add(SummaryGroup(StateIcon.BACKGROUND, "$background", "$background background"))
+        if (working > 0) groups.add(SummaryGroup(StateIcon.WORKING, "$working", I18n.t.summaryWorking(working)))
+        if (background > 0) groups.add(SummaryGroup(StateIcon.BACKGROUND, "$background", I18n.t.summaryBackground(background)))
         val idleTotal = idle + done
-        if (idleTotal > 0) groups.add(SummaryGroup(StateIcon.IDLE, "$idleTotal", "$idleTotal idle"))
+        if (idleTotal > 0) groups.add(SummaryGroup(StateIcon.IDLE, "$idleTotal", I18n.t.summaryIdle(idleTotal)))
         if (groups.isEmpty()) return listOf(
-            SummaryGroup(StateIcon.WORKING, "0", "0 working"),
-            SummaryGroup(StateIcon.BACKGROUND, "0", "0 background"),
-            SummaryGroup(StateIcon.IDLE, "0", "0 idle"),
+            SummaryGroup(StateIcon.WORKING, "0", I18n.t.summaryWorking(0)),
+            SummaryGroup(StateIcon.BACKGROUND, "0", I18n.t.summaryBackground(0)),
+            SummaryGroup(StateIcon.IDLE, "0", I18n.t.summaryIdle(0)),
         )
         return groups
     }

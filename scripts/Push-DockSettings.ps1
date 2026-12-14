@@ -34,7 +34,8 @@
   pinned_projects <set>, sound_on, night_dim_* and any unknown element -
   is preserved byte-for-byte. -KeepScreenOn charging|always|never sets
   keep_screen_on ONLY when passed (same merge rule; default charging on the
-  phone when the key is absent). The read STATUS is checked: only a CONFIRMED
+  phone when the key is absent). -Language auto|en|vi sets the dock's UI
+  language the same way (auto = follow the phone). The read STATUS is checked: only a CONFIRMED
   absence of the file (the probe says the file does not exist) may fall
   back to fresh defaults - a FAILED read (adb error / empty output /
   unparseable map) aborts the push with NO write, so the phone's pins and
@@ -68,6 +69,12 @@
   pin and the LAN cert are left as they are on the phone.
 
 .EXAMPLE
+  .\Push-DockSettings.ps1 -Language vi
+
+  Language-only push: switches the dock to Vietnamese. Like -KeepScreenOn
+  alone, connection fields, pin and the LAN cert are left as they are.
+
+.EXAMPLE
   .\Push-DockSettings.ps1 -ServerAddress 192.168.1.50 -Token <pairing> -Pin 1234
 
 .EXAMPLE
@@ -85,6 +92,8 @@ param(
     [string]$Restore = '',
     [ValidateSet('', 'charging', 'always', 'never')]
     [string]$KeepScreenOn = '',
+    [ValidateSet('', 'auto', 'en', 'vi')]
+    [string]$Language = '',
     [switch]$WhatIf
 )
 
@@ -176,6 +185,9 @@ function New-SettingsXml([string]$BaseXml, [bool]$HaveBase) {
         if ($script:KeepExplicit) {
             $BaseXml = Update-StringEntry $BaseXml 'keep_screen_on' $KeepScreenOn
         }
+        if ($script:LangExplicit) {
+            $BaseXml = Update-StringEntry $BaseXml 'language' $Language
+        }
         return $BaseXml
     }
     $xml = $BaseXml
@@ -189,6 +201,9 @@ function New-SettingsXml([string]$BaseXml, [bool]$HaveBase) {
     }
     if ($script:KeepExplicit) {
         $xml = Update-StringEntry $xml 'keep_screen_on' $KeepScreenOn
+    }
+    if ($script:LangExplicit) {
+        $xml = Update-StringEntry $xml 'language' $Language
     }
     return $xml
 }
@@ -322,15 +337,20 @@ if ($WhatIf) {
         exit 0
     }
     Write-Host "  would run : $Adb -s $SerialDisplay shell `"$(New-RunAsWriteCommand 'shared_prefs' 'aidock_settings.xml')`" < <settings-xml-bytes> (stdin)"
-    $keepOnlyPlan = (-not [string]::IsNullOrWhiteSpace($KeepScreenOn)) -and
+    $keepOnlyPlan = ((-not [string]::IsNullOrWhiteSpace($KeepScreenOn)) -or
+        (-not [string]::IsNullOrWhiteSpace($Language))) -and
         -not ($PSBoundParameters.ContainsKey('ServerAddress') -or
             $PSBoundParameters.ContainsKey('Token') -or
             $PSBoundParameters.ContainsKey('Port') -or
             $PSBoundParameters.ContainsKey('Pin'))
     if ($keepOnlyPlan) {
-        Write-Host "  keep-only    : keep_screen_on=$KeepScreenOn (connection fields and cert unchanged)"
-    } elseif (-not [string]::IsNullOrWhiteSpace($KeepScreenOn)) {
+        Write-Host "  keep-only    : connection fields and cert unchanged"
+    }
+    if (-not [string]::IsNullOrWhiteSpace($KeepScreenOn)) {
         Write-Host "  keep_screen_on: $KeepScreenOn"
+    }
+    if (-not [string]::IsNullOrWhiteSpace($Language)) {
+        Write-Host "  language     : $Language"
     }
     if ((-not $keepOnlyPlan) -and (Test-Path -LiteralPath $CertPath -PathType Leaf)) {
         Write-Host "  would run : $Adb -s $SerialDisplay shell `"$(New-RunAsWriteCommand 'files' 'lan_cert.pem')`" < `"$CertPath`" (stdin)"
@@ -410,9 +430,11 @@ if ($SavePrevious) {
 $script:PinExplicit = $PSBoundParameters.ContainsKey('Pin') -and
     -not [string]::IsNullOrWhiteSpace($Pin)
 $script:KeepExplicit = -not [string]::IsNullOrWhiteSpace($KeepScreenOn)
-# Keep-only push: -KeepScreenOn with no connection/pin args changes just the
-# mode. It never blanks the connection fields and never pushes the cert.
-$script:KeepOnly = $script:KeepExplicit -and
+$script:LangExplicit = -not [string]::IsNullOrWhiteSpace($Language)
+# Keep-only push: -KeepScreenOn and/or -Language with no connection/pin args
+# changes just those keys. It never blanks the connection fields and never
+# pushes the cert.
+$script:KeepOnly = ($script:KeepExplicit -or $script:LangExplicit) -and
     -not ($PSBoundParameters.ContainsKey('ServerAddress') -or
         $PSBoundParameters.ContainsKey('Token') -or
         $PSBoundParameters.ContainsKey('Port')) -and

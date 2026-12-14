@@ -175,6 +175,17 @@ class Settings(context: Context) {
             if (value != faceDownSnooze) prefs.edit().putBoolean(KEY_FACE_DOWN, value).apply()
         }
 
+    /**
+     * UI language: "auto" (follow the phone), "en" or "vi". Also pushed from
+     * the PC as `language`. Unknown stored values read as "auto".
+     */
+    var language: String
+        get() = prefs.getString(KEY_LANGUAGE, LANGUAGE_AUTO)?.takeIf { it in LANGUAGES } ?: LANGUAGE_AUTO
+        set(value) {
+            val v = value.takeIf { it in LANGUAGES } ?: LANGUAGE_AUTO
+            if (v != language) prefs.edit().putString(KEY_LANGUAGE, v).apply()
+        }
+
     /** Keep-screen-on mode; default [KeepScreenOn.CHARGING]. */
     var keepScreenOn: KeepScreenOn
         get() = KeepScreenOn.parse(prefs.getString(KEY_KEEP_SCREEN_ON, null))
@@ -202,5 +213,11 @@ class Settings(context: Context) {
         private const val KEY_FLASH = "flash_on_needs_you"
         private const val KEY_LIGHT_DIM = "light_dim_enabled"
         private const val KEY_FACE_DOWN = "face_down_snooze"
+        private const val KEY_LANGUAGE = "language"
+
+        const val LANGUAGE_AUTO = "auto"
+
+        /** Stored `language` values, in Settings-screen order. */
+        val LANGUAGES = listOf(LANGUAGE_AUTO, "en", "vi")
     }
 }

@@ -272,7 +272,7 @@ class LimitsBarView @JvmOverloads constructor(
         }
         addView(scroll, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
 
-        detailsLabel.text = "Details ›"
+        detailsLabel.text = I18n.t.details
         detailsLabel.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11f)
         detailsLabel.setTextColor(Theme.TEXT2)
         detailsLabel.maxLines = 1
@@ -333,7 +333,7 @@ class LimitsBarView @JvmOverloads constructor(
         limitsMode = inLimits
         if (boundMode == inLimits) return
         boundMode = inLimits
-        detailsLabel.text = if (inLimits) "‹ Sessions" else "Details ›"
+        detailsLabel.text = if (inLimits) I18n.t.backToSessions else I18n.t.details
         shell.setStroke(dp(1), if (inLimits) BORDER_LIMITS else Theme.BORDER)
         updateTalkLabel()
     }

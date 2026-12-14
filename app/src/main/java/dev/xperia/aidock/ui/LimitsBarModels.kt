@@ -72,12 +72,12 @@ fun claudeSparkPoints(): List<Pair<Float, Float>> = (0 until 24).map { i ->
 fun barTalkLabel(appNames: List<String>, inLimits: Boolean): String {
     val names = appNames.filter { it.isNotBlank() }
     val joined = when {
-        names.isEmpty() -> "Plan"
+        names.isEmpty() -> I18n.t.plan
         names.size == 1 -> names[0]
-        else -> names.dropLast(1).joinToString(", ") + " and " + names.last()
+        else -> names.dropLast(1).joinToString(", ") + " ${I18n.t.andWord} " + names.last()
     }
-    val action = if (inLimits) "back to sessions" else "show limit details"
-    return "$joined plan limits, $action"
+    val action = if (inLimits) I18n.t.barBackToSessions else I18n.t.barShowDetails
+    return I18n.t.planLimits(joined, action)
 }
 
 /** Bar/table value colour: red at >= 90% (G7/G18), normal text otherwise. */
@@ -112,13 +112,13 @@ data class LimitsStatus(
 const val AS_OF_MIN_AGE_MS = 30 * 60_000L
 
 /** One consistent phrase for a window whose reset time has passed. */
-const val RESET_NOTE = "reset"
+val RESET_NOTE: String get() = I18n.t.resetNote
 
 /** G21: wire labels ("5h"/"7d"/"5-hour"/"Weekly") are ignored; display maps from kind. */
 fun limitLabel(kind: LimitKind): String = when (kind) {
     LimitKind.FIVE_HOUR -> "5h"
-    LimitKind.WEEKLY -> "Week"
-    LimitKind.MODEL_WEEKLY -> "Week" // unreachable: displayLimits() drops model_weekly windows
+    LimitKind.WEEKLY -> I18n.t.week
+    LimitKind.MODEL_WEEKLY -> I18n.t.week // unreachable: displayLimits() drops model_weekly windows
 }
 
 /** G21 choke point: model_weekly (per-model, Fable) windows are not rendered in the bar. */
@@ -163,12 +163,12 @@ fun limitsReasonText(
 ): String = when (reason) {
     LimitsReason.RATE_LIMITED ->
         if (retryAfterSeconds != null) {
-            "rate limited, retry ${retryMinutesText(retryAfterSeconds)}"
+            I18n.t.rateLimitedRetry(retryMinutesText(retryAfterSeconds))
         } else {
-            "rate limited"
+            I18n.t.rateLimited
         }
-    LimitsReason.NETWORK -> "network error"
-    LimitsReason.UNAVAILABLE -> error?.takeIf { it.isNotBlank() } ?: "limits unavailable"
+    LimitsReason.NETWORK -> I18n.t.networkError
+    LimitsReason.UNAVAILABLE -> error?.takeIf { it.isNotBlank() } ?: I18n.t.limitsUnavailable
 }
 
 /**
@@ -310,7 +310,7 @@ fun barItemText(i: LimitsBarItem): String =
  * the name is never rendered; TalkBack names both apps via [barTalkLabel].
  */
 fun barGroupText(g: LimitsBarGroup): String = when {
-    g.unavailable -> g.reasonText ?: "limits unavailable"
+    g.unavailable -> g.reasonText ?: I18n.t.limitsUnavailable
     else -> (g.items.map(::barItemText) + listOfNotNull(g.asOfText)).joinToString("  ")
 }
 
@@ -351,7 +351,7 @@ fun barGroupFields(g: LimitsBarGroup): BarGroupFields = BarGroupFields(
     icon = appIconFor(g.name),
     desc = "${g.name} ${barGroupText(g)}",
     dimmed = g.dimmed,
-    reason = if (g.unavailable) "· ${g.reasonText ?: "limits unavailable"}" else "",
+    reason = if (g.unavailable) "· ${g.reasonText ?: I18n.t.limitsUnavailable}" else "",
     cells = if (g.unavailable) emptyList() else g.items.map {
         BarCellFields(it.key, it.value, it.red, it.countdown, it.resetMs)
     },

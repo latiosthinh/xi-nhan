@@ -289,8 +289,8 @@ class SessionRailView @JvmOverloads constructor(
             }
         }
         val enabled = session != null && !offline
-        showButton.contentDescription = "Show $project on PC"
-        endButton.contentDescription = "End $project on PC"
+        showButton.contentDescription = I18n.t.showOnPc(project)
+        endButton.contentDescription = I18n.t.endOnPc(project)
         showButton.isEnabled = enabled
         showButton.alpha = if (enabled) 1f else 0.4f
         endButton.visibility = VISIBLE
@@ -334,8 +334,8 @@ class SessionRailView @JvmOverloads constructor(
             }
         }
         val enabled = project != null && !offline
-        showButton.contentDescription = "Show ${project?.name.orEmpty()} on PC"
-        sessionsButton.contentDescription = "Show the sessions of ${project?.name.orEmpty()}"
+        showButton.contentDescription = I18n.t.showOnPc(project?.name.orEmpty())
+        sessionsButton.contentDescription = I18n.t.showSessionsOf(project?.name.orEmpty())
         showButton.isEnabled = enabled
         showButton.alpha = if (enabled) 1f else 0.4f
         endButton.visibility = GONE

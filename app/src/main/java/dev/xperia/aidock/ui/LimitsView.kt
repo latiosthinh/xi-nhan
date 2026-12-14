@@ -328,11 +328,11 @@ class LimitsView @JvmOverloads constructor(
         val sevenText = spendValue(Theme.TEXT)
         val pair = SpendPair(context, listOf(todayText, sevenText), dpf(SPEND_FIGURE_DP).toFloat())
         pair.addView(
-            spendCol("Today", todayText),
+            spendCol(I18n.t.today, todayText),
             LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f),
         )
         pair.addView(
-            spendCol("Last 7 days", sevenText),
+            spendCol(I18n.t.last7Days, sevenText),
             LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dpf(PAIR_GAP_DP) },
         )
         spend.addView(pair, matchWrap())

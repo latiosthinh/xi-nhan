@@ -18,12 +18,20 @@ import kotlin.math.cos
  */
 
 /** The session-state glyphs (Done keeps its dot + word chip). */
-enum class StateIcon(val word: String) {
-    WORKING("Working"),
-    BACKGROUND("Background"),
-    IDLE("Idle"),
-    NEEDS_YOU("Needs you"),
+enum class StateIcon {
+    WORKING,
+    BACKGROUND,
+    IDLE,
+    NEEDS_YOU,
     ;
+
+    val word: String
+        get() = when (this) {
+            WORKING -> I18n.t.working
+            BACKGROUND -> I18n.t.background
+            IDLE -> I18n.t.idle
+            NEEDS_YOU -> I18n.t.needsYou
+        }
 }
 
 /** Icon for a session state; Waiting/Done have none (null — word chips stay). */

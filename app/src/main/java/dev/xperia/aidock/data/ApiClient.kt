@@ -3,6 +3,7 @@ package dev.xperia.aidock.data
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import dev.xperia.aidock.ui.I18n
 import java.io.BufferedReader
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -68,7 +69,7 @@ fun newErrorResult(code: Int, body: String): NewResult {
         val reason = o.optString("reason").takeIf { it.isNotBlank() }
         if (reason != null) return NewResult.NotStarted(reason)
     }
-    return NewResult.Failed("PC error ($code)")
+    return NewResult.Failed(I18n.t.pcError(code.toString()))
 }
 
 /** A 200 `new` body: `{"started": true, "project": ...}`; anything else is not started. */
@@ -93,7 +94,7 @@ fun openErrorResult(code: Int, body: String): OpenResult {
         val reason = o.optString("reason").takeIf { it.isNotBlank() }
         if (reason != null) return OpenResult.NotFocused(reason)
     }
-    return OpenResult.Failed("PC error ($code)")
+    return OpenResult.Failed(I18n.t.pcError(code.toString()))
 }
 
 /**
@@ -308,7 +309,7 @@ class ApiClient private constructor(
     }
 
     private fun tryOpenSession(opaqueId: String): OpenResult {
-        var failure: OpenResult = OpenResult.Failed("Couldn't reach the PC")
+        var failure: OpenResult = OpenResult.Failed(I18n.t.couldNotReachPc)
         var sawAuthError = false
         val path = URLEncoder.encode(opaqueId, "UTF-8").replace("+", "%20")
         for ((base, _) in endpoints()) {
@@ -316,7 +317,7 @@ class ApiClient private constructor(
                 openPost("$base/v1/sessions/$path/open").also { applyLanTls(it, base) }
             } catch (e: Exception) {
                 if (preSendFailure(e)) continue
-                return OpenResult.Failed("Couldn't reach the PC")
+                return OpenResult.Failed(I18n.t.couldNotReachPc)
             }
             try {
                 val code = conn.responseCode
@@ -326,7 +327,7 @@ class ApiClient private constructor(
                 when {
                     code == 200 ->
                         return runCatching { parseOpenResult(body) }
-                            .getOrElse { OpenResult.Failed("Bad response") }
+                            .getOrElse { OpenResult.Failed(I18n.t.badResponse) }
                     code == 401 -> {
                         sawAuthError = true
                         continue
@@ -342,10 +343,10 @@ class ApiClient private constructor(
                 // The POST may already have been sent; a lost response is
                 // never retried. Only provably-unsent failures fall through.
                 if (preSendFailure(e)) continue
-                return OpenResult.Failed("Couldn't reach the PC")
+                return OpenResult.Failed(I18n.t.couldNotReachPc)
             }
         }
-        return if (sawAuthError) OpenResult.Failed("Not authorized") else failure
+        return if (sawAuthError) OpenResult.Failed(I18n.t.notAuthorized) else failure
     }
 
     private fun parseOpenResult(body: String): OpenResult {
@@ -371,7 +372,7 @@ class ApiClient private constructor(
     }
 
     private fun tryNewSession(opaqueId: String): NewResult {
-        var failure: NewResult = NewResult.Failed("Couldn't reach the PC")
+        var failure: NewResult = NewResult.Failed(I18n.t.couldNotReachPc)
         var sawAuthError = false
         val path = URLEncoder.encode(opaqueId, "UTF-8").replace("+", "%20")
         for ((base, _) in endpoints()) {
@@ -379,7 +380,7 @@ class ApiClient private constructor(
                 openPost("$base/v1/sessions/$path/new").also { applyLanTls(it, base) }
             } catch (e: Exception) {
                 if (preSendFailure(e)) continue
-                return NewResult.Failed("Couldn't reach the PC")
+                return NewResult.Failed(I18n.t.couldNotReachPc)
             }
             try {
                 val code = conn.responseCode
@@ -389,7 +390,7 @@ class ApiClient private constructor(
                 when {
                     code == 200 ->
                         return runCatching { parseNewResult(body) }
-                            .getOrElse { NewResult.Failed("Bad response") }
+                            .getOrElse { NewResult.Failed(I18n.t.badResponse) }
                     code == 401 -> {
                         sawAuthError = true
                         continue
@@ -402,10 +403,10 @@ class ApiClient private constructor(
             } catch (e: Exception) {
                 runCatching { conn.disconnect() }
                 if (preSendFailure(e)) continue
-                return NewResult.Failed("Couldn't reach the PC")
+                return NewResult.Failed(I18n.t.couldNotReachPc)
             }
         }
-        return if (sawAuthError) NewResult.Failed("Not authorized") else failure
+        return if (sawAuthError) NewResult.Failed(I18n.t.notAuthorized) else failure
     }
 
     // ---------------------------------------------------------------- snapshot
