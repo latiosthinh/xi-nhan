@@ -5,6 +5,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Turn-signal flash: the phone's camera flash blinks like a car's indicator (about 8 seconds) when an agent needs you, even with the screen off. Off by default; turn it on in the dock's Settings. It stays off during the night-dim window, and any touch on the dock stops it.
+- Room-light dim: with "Also dim when the room is dark" on, the light sensor dims the dock to the night-dim level while the room is dark, and brings it back when the light comes on. Off by default.
+- Face down = quiet: lay the phone face down and needs-you alerts make no sound, no flash and don't wake the screen (the banner still shows). On by default.
+- Vietnamese UI (Tiếng Việt): every screen, toast and dialog on the dock is translated. The dock follows the phone's language by default; pick English or Tiếng Việt in Settings > Language, or push it from the PC with `Push-DockSettings.ps1 -Language vi` (`auto`, `en`, `vi`).
+
+### Changed
+
+- Releases: pushing a `vX.Y.Z` tag builds a signed, R8-shrunk APK and publishes it on the Releases page with this changelog's notes (see RELEASING.md). CI also builds the release APK on every push.
+- Code: the biggest Kotlin files are split (HomePresentation, RailModels, RailGlyphViews, EndDialogView, TileDrawables, LimitsModels, LimitsBarModels), and the agent's SSE hub and certificate helpers moved to `agent/events.py` and `agent/tls_certs.py`. No behaviour change.
+
+### Fixed
+
+- Night dim now starts and ends on time while the dock stays in front. Before, it only changed when the app came back to the front.
+
 ## [0.3.4] - 2026-12-14
 
 ### Changed

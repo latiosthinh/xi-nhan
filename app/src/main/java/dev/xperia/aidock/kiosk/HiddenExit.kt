@@ -11,7 +11,7 @@ import android.view.View
 import android.widget.FrameLayout
 import android.widget.EditText
 import android.widget.Toast
-import dev.xperia.aidock.R
+import dev.xperia.aidock.ui.I18n
 import dev.xperia.aidock.ui.SettingsActivity
 
 /**
@@ -95,13 +95,13 @@ class HiddenExit(private val activity: Activity) {
         val input = EditText(activity).apply {
             inputType = InputType.TYPE_CLASS_NUMBER or
                 InputType.TYPE_NUMBER_VARIATION_PASSWORD
-            hint = activity.getString(R.string.kiosk_pin_hint)
+            hint = I18n.t.pinHint
         }
         AlertDialog.Builder(activity)
-            .setTitle(R.string.kiosk_pin_title)
-            .setMessage(R.string.kiosk_pin_message)
+            .setTitle(I18n.t.pinTitle)
+            .setMessage(I18n.t.pinMessage)
             .setView(input)
-            .setPositiveButton(android.R.string.ok) { _, _ ->
+            .setPositiveButton(I18n.t.ok) { _, _ ->
                 val prefs = activity.getSharedPreferences(
                     "aidock_settings", Activity.MODE_PRIVATE,
                 )
@@ -112,11 +112,11 @@ class HiddenExit(private val activity: Activity) {
                     )
                 } else {
                     Toast.makeText(
-                        activity, R.string.kiosk_pin_wrong, Toast.LENGTH_SHORT,
+                        activity, I18n.t.pinWrong, Toast.LENGTH_SHORT,
                     ).show()
                 }
             }
-            .setNegativeButton(android.R.string.cancel, null)
+            .setNegativeButton(I18n.t.cancel, null)
             .show()
     }
 

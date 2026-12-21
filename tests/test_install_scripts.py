@@ -1698,6 +1698,43 @@ ECHO_LEAK_RE = re.compile(
     r"(?:\$[Tt]oken|\$[Pp]in\b|\$Pairing|\$LanAuth|\$script:Pairing)")
 
 
+class PushDockLanguageTests(unittest.TestCase):
+    """-Language alone changes only the `language` key (like -KeepScreenOn)."""
+
+    SEEDED = PushDockMergeTests.SEEDED
+
+    def _run(self, *args: str):
+        with tempfile.TemporaryDirectory(prefix="xpx-lang-") as td_s:
+            td = Path(td_s)
+            stub = make_stub_adb(td, read_xml=self.SEEDED)
+            cert = td / "lan.pem"
+            cert.write_text("stub-cert\n", encoding="ascii")
+            stdin_log = td / "adb_stdin.log"
+            env = {"PATH": path_with_stub(td), "STUB_LOG": str(stub)}
+            proc = run_ps1("Push-DockSettings.ps1", "-CertPath", str(cert),
+                           *args, env_extra=env)
+            out, err = decode(proc)
+            stdin = (stdin_log.read_text(encoding="utf-8", errors="replace")
+                     if stdin_log.exists() else "")
+            return proc, out + err, stdin
+
+    def test_language_only_adds_the_key_and_keeps_the_rest(self) -> None:
+        proc, out, stdin = self._run("-Language", "vi")
+        self.assertEqual(proc.returncode, 0, out)
+        written = PushDockMergeTests._written_xml(stdin)
+        self.assertIn('<string name="language">vi</string>', written)
+        without = written.replace('<string name="language">vi</string>\n', "")
+        self.assertEqual(without, self.SEEDED.replace("\r\n", "\n").rstrip("\n"),
+                         "language-only push changed more than the language key")
+        self.assertIn("LAN cert left unchanged", out)
+        self.assertNotIn("stub-cert", stdin)
+
+    def test_language_rejects_unknown_values(self) -> None:
+        proc, out, stdin = self._run("-Language", "fr")
+        self.assertNotEqual(proc.returncode, 0, out)
+        self.assertNotIn("<map", stdin)
+
+
 class ScriptSecretHygieneTests(unittest.TestCase):
     def test_no_script_echoes_a_token_or_credential_variable(self) -> None:
         for name in ("Install-Dock.ps1", "Push-DockSettings.ps1",

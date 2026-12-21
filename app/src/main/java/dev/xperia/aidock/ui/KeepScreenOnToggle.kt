@@ -18,13 +18,13 @@ import dev.xperia.aidock.data.KeepScreenOn
  * and never show nothing.
  */
 fun keepScreenOnLabel(mode: KeepScreenOn): String = when (mode) {
-    KeepScreenOn.ALWAYS -> "Screen always on"
+    KeepScreenOn.ALWAYS -> I18n.t.screenAlwaysOn
     KeepScreenOn.CHARGING -> ""
     KeepScreenOn.NEVER -> ""
 }
 
 /** TalkBack label for the top-bar toggle, e.g. "Keep screen on: always". */
-fun keepScreenOnDescription(mode: KeepScreenOn): String = "Keep screen on: ${mode.key}"
+fun keepScreenOnDescription(mode: KeepScreenOn): String = I18n.t.keepScreenOn(mode.key)
 
 /**
  * Top-bar keep-screen-on toggle. A 48 dp x bar-height hit target around a 14 dp

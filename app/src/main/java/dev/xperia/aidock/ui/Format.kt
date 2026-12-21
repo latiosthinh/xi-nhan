@@ -123,7 +123,7 @@ object Format {
     fun countdown(targetMs: Long?, nowMs: Long): String {
         if (targetMs == null) return "—"
         val remaining = targetMs - nowMs
-        if (remaining <= 0) return "now"
+        if (remaining <= 0) return I18n.t.now
         val d = Duration.ofMillis(remaining)
         val days = d.toDays()
         val hours = d.toHoursPart()
@@ -184,14 +184,14 @@ object Format {
     fun ago(tsMs: Long?, nowMs: Long): String {
         if (tsMs == null) return "—"
         val delta = nowMs - tsMs
-        if (delta < 60_000) return "just now"
+        if (delta < 60_000) return I18n.t.justNow
         val d = Duration.ofMillis(abs(delta))
         val label = when {
             d.toDays() > 0 -> "${d.toDays()}d"
             d.toHours() > 0 -> "${d.toHours()}h"
             else -> "${d.toMinutes()}m"
         }
-        return if (delta >= 0) "$label ago" else "in $label"
+        return if (delta >= 0) I18n.t.ago(label) else I18n.t.inTime(label)
     }
 
     /**

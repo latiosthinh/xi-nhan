@@ -32,7 +32,8 @@ jobs:
           distribution: temurin
           java-version: "21"
       - uses: gradle/actions/setup-gradle@v6
-      - run: ./gradlew :app:testDebugUnitTest :app:assembleDebug
+      # assembleRelease (unsigned here) checks the R8 rules on every push.
+      - run: ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease
       - uses: actions/upload-artifact@v7
         with:
           name: app-debug-apk

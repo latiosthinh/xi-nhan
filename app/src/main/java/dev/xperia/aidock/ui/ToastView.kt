@@ -39,15 +39,15 @@ private fun hostLabel(hostName: String?): String =
 
 /** Toast body shown while the open request is in flight (C7 prototype wording). */
 fun showingText(project: String, title: String, hostName: String?): String =
-    "Showing $project · $title on ${hostLabel(hostName)}"
+    I18n.t.showing(project, title, hostLabel(hostName))
 
 /** Toast body shown while the end request is in flight. */
 fun endingText(project: String, title: String, hostName: String?): String =
-    "Ending $project · $title on ${hostLabel(hostName)}"
+    I18n.t.ending(project, title, hostLabel(hostName))
 
 /** End-success result toast. */
 fun endedText(project: String, title: String, hostName: String?): String =
-    "Ended $project · $title on ${hostLabel(hostName)}"
+    I18n.t.ended(project, title, hostLabel(hostName))
 
 /** `POST /v1/sessions/{opaqueId}/end` outcome (contract/v1.md). */
 sealed class EndResult {
@@ -67,18 +67,18 @@ sealed class EndResult {
  * pick their own fallback. A raw reason code never reaches the screen.
  */
 fun reasonSentence(project: String, reason: String?): String? = when (reason) {
-    "window_gone", "no_process" -> "Couldn't find $project's window on the PC"
-    "ambiguous_window" -> "Several windows match - open it on the PC"
-    "foreground_denied" -> "Windows blocked bringing the window forward"
-    "session_gone" -> "That session has ended"
-    "timeout" -> "The PC took too long to answer"
-    "host_process" -> "Can't focus this kind of window"
+    "window_gone", "no_process" -> I18n.t.windowNotFound(project)
+    "ambiguous_window" -> I18n.t.ambiguousWindow
+    "foreground_denied" -> I18n.t.foregroundDenied
+    "session_gone" -> I18n.t.sessionGone
+    "timeout" -> I18n.t.pcTimeout
+    "host_process" -> I18n.t.hostProcess
     else -> null
 }
 
 /** F5: no failure text may carry a raw "HTTP nnn" code. */
 fun safeFailureText(reason: String): String =
-    reason.replace(Regex("HTTP (\\d+)")) { "PC error (${it.groupValues[1]})" }
+    reason.replace(Regex("HTTP (\\d+)")) { I18n.t.pcError(it.groupValues[1]) }
 
 /** Result toast: the wire `message` sentence, then the mapped reason (F5). */
 fun endResultText(project: String, title: String, hostName: String?, result: EndResult): String =
@@ -87,9 +87,9 @@ fun endResultText(project: String, title: String, hostName: String?, result: End
         is EndResult.NotEnded ->
             result.message?.takeIf { it.isNotBlank() }
                 ?: if (result.reason == "desktop_app_session") {
-                    "Can't end desktop-app sessions from the dock."
+                    I18n.t.desktopAppSession
                 } else {
-                    reasonSentence(project, result.reason) ?: "Couldn't end $project on the PC"
+                    reasonSentence(project, result.reason) ?: I18n.t.couldNotEnd(project)
                 }
         is EndResult.Failed -> safeFailureText(result.reason)
     }
@@ -100,9 +100,9 @@ fun endResultText(project: String, title: String, hostName: String?, result: End
  */
 fun openResultText(project: String, result: OpenResult): String = when (result) {
     is OpenResult.Focused ->
-        result.windowTitle?.takeIf { it.isNotBlank() }?.let { "Opened in $it" } ?: "Opened"
+        result.windowTitle?.takeIf { it.isNotBlank() }?.let { I18n.t.openedIn(it) } ?: I18n.t.opened
     is OpenResult.NotFocused ->
-        reasonSentence(project, result.reason) ?: "Couldn't open $project on the PC"
+        reasonSentence(project, result.reason) ?: I18n.t.couldNotOpen(project)
     is OpenResult.Failed -> safeFailureText(result.reason)
 }
 
@@ -115,14 +115,14 @@ val OPEN_NOT_RUNNING_REASONS = setOf("no_process", "window_gone")
 /** Result toast for "Start a new session" (C-new): the project started, or the reason. */
 fun newResultText(project: String, result: NewResult): String = when (result) {
     is NewResult.Started ->
-        "Started a new session in ${result.project?.takeIf { it.isNotBlank() } ?: project}"
+        I18n.t.startedNew(result.project?.takeIf { it.isNotBlank() } ?: project)
     is NewResult.NotStarted -> when (result.reason) {
-        "no_folder" -> "That folder is gone on the PC"
-        "no_claude" -> "Claude isn't installed on the PC"
-        "too_soon" -> "Just started one, wait a moment"
-        "session_gone" -> "That session has ended"
-        "timeout" -> "The PC took too long to answer"
-        else -> "Couldn't start a new session on the PC"
+        "no_folder" -> I18n.t.folderGone
+        "no_claude" -> I18n.t.noClaude
+        "too_soon" -> I18n.t.tooSoon
+        "session_gone" -> I18n.t.sessionGone
+        "timeout" -> I18n.t.pcTimeout
+        else -> I18n.t.couldNotStartNew
     }
     is NewResult.Failed -> safeFailureText(result.reason)
 }
@@ -221,7 +221,7 @@ class NewOnPc(
         val ticket = gate.begin(s.opaqueId, offline)
         if (ticket == 0) return
         val project = SessionPresentation.projectFolder(s.project).ifEmpty { "—" }
-        toast.show("Starting a new session in $project on ${hostLabel(hostName)}")
+        toast.show(I18n.t.startingNew(project, hostLabel(hostName)))
         api.newSession(s.opaqueId) { result ->
             if (gate.end(ticket, s.opaqueId)) toast.show(newResultText(project, result))
         }
@@ -274,7 +274,7 @@ class EndOnPc(
     }
 
     private fun postEnd(opaqueId: String): EndResult {
-        var failure: EndResult = EndResult.Failed("Couldn't reach the PC")
+        var failure: EndResult = EndResult.Failed(I18n.t.couldNotReachPc)
         var sawAuthError = false
         val path = URLEncoder.encode(opaqueId, "UTF-8").replace("+", "%20")
         for (base in endpoints()) {
@@ -282,7 +282,7 @@ class EndOnPc(
                 openPost("$base/v1/sessions/$path/end").also { applyLanTls(it, base) }
             } catch (e: Exception) {
                 if (preSendFailure(e)) continue
-                return EndResult.Failed("Couldn't reach the PC")
+                return EndResult.Failed(I18n.t.couldNotReachPc)
             }
             try {
                 val code = conn.responseCode
@@ -302,7 +302,7 @@ class EndOnPc(
                     }
                     else -> {
                         // F5: unparseable/other codes never surface as "HTTP nnn".
-                        failure = EndResult.Failed("PC error ($code)")
+                        failure = EndResult.Failed(I18n.t.pcError(code.toString()))
                         continue
                     }
                 }
@@ -311,10 +311,10 @@ class EndOnPc(
                 // The POST may already have been sent; a lost response is
                 // never retried. Only provably-unsent failures fall through.
                 if (preSendFailure(e)) continue
-                return EndResult.Failed("Couldn't reach the PC")
+                return EndResult.Failed(I18n.t.couldNotReachPc)
             }
         }
-        return if (sawAuthError) EndResult.Failed("Not authorized") else failure
+        return if (sawAuthError) EndResult.Failed(I18n.t.notAuthorized) else failure
     }
 
     private fun parseEndResult(body: String): EndResult {

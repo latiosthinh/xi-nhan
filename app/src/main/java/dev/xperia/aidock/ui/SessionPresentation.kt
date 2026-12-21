@@ -83,29 +83,29 @@ object SessionPresentation {
         val sched = scheduledRest(s.activity)
         val body = when (effectiveState(s, nowMs)) {
             SessionState.WORKING -> toolTarget(s, sched)
-            SessionState.WAITING -> "Needs approval · ${toolTarget(s, sched)}"
+            SessionState.WAITING -> I18n.t.needsApproval(toolTarget(s, sched))
             SessionState.DONE -> {
                 val d = s.lastTurnDurationSeconds
-                if (d == null) "Finished"
+                if (d == null) I18n.t.finished
                 else {
                     val t = d.toLong()
-                    "Finished · ${t / 60}m ${t % 60}s turn"
+                    I18n.t.finishedTurn("${t / 60}m ${t % 60}s")
                 }
             }
             SessionState.IDLE -> {
                 val ts = lastActivityMs(s)
-                if (ts == null) "Idle" else "Idle since ${Format.hhmm(ts, zone)}"
+                if (ts == null) I18n.t.idle else I18n.t.idleSince(Format.hhmm(ts, zone))
             }
             SessionState.BACKGROUND -> {
                 // G27: "Turn ended HH:MM · N running" (N = tasks + agents);
                 // unknown timestamp drops the time part.
                 val running = (s.bg?.tasks?.size ?: 0) + (s.bg?.agents?.size ?: 0)
                 val ts = lastActivityMs(s)
-                val ended = if (ts == null) "Turn ended" else "Turn ended ${Format.hhmm(ts, zone)}"
-                "$ended · $running running"
+                val ended = if (ts == null) I18n.t.turnEnded else I18n.t.turnEndedAt(Format.hhmm(ts, zone))
+                "$ended · ${I18n.t.running(running)}"
             }
         }
-        return if (sched != null) "Scheduled · $body" else body
+        return if (sched != null) I18n.t.scheduled(body) else body
     }
 
     /** R11: the agent's marker — wire `activity` "Scheduled" or "Scheduled · <rest>" -> <rest> ("" when bare). */
@@ -123,7 +123,7 @@ object SessionPresentation {
         val act = if (scheduledRest != null) scheduledRest else s.activity
         return act?.takeIf { it.isNotBlank() }
             ?: s.tool?.takeIf { it.isNotBlank() }
-            ?: "Thinking"
+            ?: I18n.t.thinking
     }
 
     private fun workingAnimation(tool: String?): String {
@@ -151,17 +151,17 @@ object SessionPresentation {
     /** Wire `title` wins; fallback "Session HH:MM" from startedAt. */
     fun titleFor(s: Session, zone: ZoneId = ZoneId.systemDefault()): String {
         s.title?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
-        val started = Format.parseRfc3339(s.startedAt) ?: return "Session"
-        return "Session ${Format.hhmm(started, zone)}"
+        val started = Format.parseRfc3339(s.startedAt) ?: return I18n.t.session
+        return I18n.t.sessionAt(Format.hhmm(started, zone))
     }
 
     /** Tile/rail state label (C10): Needs you / Working / Done / Idle. */
     fun stateLabel(state: SessionState): String = when (state) {
-        SessionState.WAITING -> "Needs you"
-        SessionState.WORKING -> "Working"
-        SessionState.BACKGROUND -> "Background"
-        SessionState.DONE -> "Done"
-        SessionState.IDLE -> "Idle"
+        SessionState.WAITING -> I18n.t.needsYou
+        SessionState.WORKING -> I18n.t.working
+        SessionState.BACKGROUND -> I18n.t.background
+        SessionState.DONE -> I18n.t.done
+        SessionState.IDLE -> I18n.t.idle
     }
 
     // ------------------------------------------------------- C10 grouping
@@ -230,13 +230,14 @@ object SessionPresentation {
             }
         }
         val parts = ArrayList<String>(4)
-        if (needsYou > 0) parts.add("$needsYou needs you")
-        if (working > 0) parts.add("$working working")
-        if (background > 0) parts.add("$background background")
-        if (done > 0) parts.add("$done done")
-        if (idle > 0) parts.add("$idle idle")
+        val t = I18n.t
+        if (needsYou > 0) parts.add(t.summaryNeedsYou(needsYou))
+        if (working > 0) parts.add(t.summaryWorking(working))
+        if (background > 0) parts.add(t.summaryBackground(background))
+        if (done > 0) parts.add(t.summaryDone(done))
+        if (idle > 0) parts.add(t.summaryIdle(idle))
         val body = parts.joinToString(" · ")
-        return if (withCount && sessions.size > 1) "${sessions.size} sessions · $body" else body
+        return if (withCount && sessions.size > 1) "${t.sessionsPrefix(sessions.size)}$body" else body
     }
 
     // ------------------------------------------------------------ C8 paging
@@ -284,7 +285,7 @@ object SessionPresentation {
         itemCount: Int,
         page: Int,
         slots: Int = GRID_SLOTS,
-        noun: String = "sessions",
+        noun: String = I18n.t.nounSessions,
     ): PagePlan {
         val n = maxOf(0, itemCount)
         val per = perPage(n, slots)
@@ -299,10 +300,9 @@ object SessionPresentation {
                 count = "${index + 1}/$pages",
                 pageIndex = index,
                 pageCount = pages,
-                label = "$noun page ${index + 1} of $pages. Tap left for previous, right for next, " +
-                    "or swipe right for next and left for previous.",
-                prevLabel = "Previous page of $noun",
-                nextLabel = "Next page of $noun",
+                label = I18n.t.pagerLabel(noun, index + 1, pages),
+                prevLabel = I18n.t.pagerPrev(noun),
+                nextLabel = I18n.t.pagerNext(noun),
                 dots = (0 until pages).map { i ->
                     PagerDot(
                         widthDp = if (i == index) PAGER_DOT_CURRENT_DP else PAGER_DOT_DP,
@@ -831,7 +831,7 @@ object SessionPresentation {
             items.count,
             page,
             GRID_SLOTS,
-            if (sessionItems) "sessions" else "projects",
+            if (sessionItems) I18n.t.nounSessions else I18n.t.nounProjects,
         )
         // F2: format ONLY the visible slice (was: every tile, then subList).
         val tiles: List<Tile> = (plan.from until plan.from + plan.count).map { i ->
@@ -845,7 +845,7 @@ object SessionPresentation {
         }
         val project = items.projectSessions
         val header = when (level) {
-            GridLevel.SleepingProjects -> "Sleeping projects"
+            GridLevel.SleepingProjects -> I18n.t.sleepingProjects
             else -> project.firstOrNull()?.let { projectFolder(it.project) }.orEmpty()
         }
         return GridModel(
@@ -854,7 +854,7 @@ object SessionPresentation {
             pager = plan.pager,
             projectName = sessionLevelProject(level) ?: "",
             projectSummary = when (level) {
-                GridLevel.SleepingProjects -> countLine(items.groupCount, "project")
+                GridLevel.SleepingProjects -> I18n.t.projects(items.groupCount)
                 else -> if (sessionItems) projectSummary(project, nowMs, withCount = false) else ""
             },
             itemCount = items.count,
@@ -864,25 +864,21 @@ object SessionPresentation {
         )
     }
 
-    /** "1 project" / "3 projects". */
-    private fun countLine(n: Int, noun: String): String =
-        "$n ${if (n == 1) noun else noun + "s"}"
-
     /**
      * The sleeping group tile: moon glyph (the idle chip), "Sleeping", the
      * count line, and the sleeping creature. Never selected, never a PC action.
      */
     private fun sleepingTile(items: LevelItems): Tile {
         val n = items.groupCount
-        val line = if (items.sessionItems) countLine(n, "session") else countLine(n, "project")
+        val line = if (items.sessionItems) I18n.t.sessions(n) else I18n.t.projects(n)
         return Tile(
             key = SLEEPING_KEY,
-            title = "Sleeping",
+            title = I18n.t.sleeping,
             chips = listOf(stateChip(SessionState.IDLE)),
             anim = "clawd-sleeping",
             selected = false,
             pinned = false,
-            label = "Show sleeping ${if (items.sessionItems) "sessions" else "projects"}, $line",
+            label = I18n.t.showSleeping(if (items.sessionItems) I18n.t.nounSessions else I18n.t.nounProjects, line),
             activity = line,
         )
     }
@@ -899,11 +895,11 @@ object SessionPresentation {
      * keeps its dot + word chip.
      */
     fun stateChip(state: SessionState): RailChip = when (state) {
-        SessionState.WAITING -> RailChip("Needs you", CHIP_NEEDS_YOU, 500, StateIcon.NEEDS_YOU, "Needs you")
-        SessionState.WORKING -> RailChip("", CHIP_WORKING, 400, StateIcon.WORKING, "Working")
-        SessionState.BACKGROUND -> RailChip("", CHIP_BACKGROUND, 400, StateIcon.BACKGROUND, "Background")
-        SessionState.DONE -> RailChip("Done", CHIP_DONE, 400)
-        SessionState.IDLE -> RailChip("", CHIP_IDLE, 400, StateIcon.IDLE, "Idle")
+        SessionState.WAITING -> RailChip(I18n.t.needsYou, CHIP_NEEDS_YOU, 500, StateIcon.NEEDS_YOU, I18n.t.needsYou)
+        SessionState.WORKING -> RailChip("", CHIP_WORKING, 400, StateIcon.WORKING, I18n.t.working)
+        SessionState.BACKGROUND -> RailChip("", CHIP_BACKGROUND, 400, StateIcon.BACKGROUND, I18n.t.background)
+        SessionState.DONE -> RailChip(I18n.t.done, CHIP_DONE, 400)
+        SessionState.IDLE -> RailChip("", CHIP_IDLE, 400, StateIcon.IDLE, I18n.t.idle)
     }
 
     private fun sessionTile(s: Session, selectedId: String?, nowMs: Long, zone: ZoneId): Tile {
@@ -916,7 +912,7 @@ object SessionPresentation {
             anim = animationFor(s, false, nowMs),
             selected = s.opaqueId == selectedId,
             pinned = false,
-            label = "Show session $title",
+            label = I18n.t.showSession(title),
             ago = tileAgo(s, nowMs),
             showAgo = true,
             activity = activityTextFor(s, false, nowMs, zone),
@@ -941,14 +937,14 @@ object SessionPresentation {
             anim = animationFor(top, false, nowMs),
             selected = g.name == selectedName,
             pinned = isPinned,
-            label = "Show ${g.label} in the panel",
+            label = I18n.t.showInPanel(g.label),
             actions = if (g.name == actionsFor) {
                 ActionRow(
-                    backLabel = "Back to ${g.label}",
-                    pinLabel = if (isPinned) "Unpin" else "Pin",
+                    backLabel = I18n.t.backTo(g.label),
+                    pinLabel = if (isPinned) I18n.t.unpin else I18n.t.pin,
                     pinFilled = !isPinned,
-                    showLabel = "Show ${g.label} on PC",
-                    sessionsLabel = "Show the sessions of ${g.label}",
+                    showLabel = I18n.t.showOnPc(g.label),
+                    sessionsLabel = I18n.t.showSessionsOf(g.label),
                 )
             } else {
                 null
@@ -966,7 +962,7 @@ object SessionPresentation {
     fun tileAgo(s: Session, nowMs: Long): String {
         val ts = lastActivityMs(s) ?: return ""
         val seconds = ((nowMs - ts) / 1000.0).coerceAtLeast(0.0)
-        return if (seconds < 1.0) "just now" else ago(seconds)
+        return if (seconds < 1.0) I18n.t.justNow else ago(seconds)
     }
 
     /**
@@ -1070,8 +1066,8 @@ object SessionPresentation {
             ago = seconds?.let { ago(it) } ?: "",
             agoText = when {
                 seconds == null -> "—"
-                seconds < 1 -> "just now"
-                else -> "${ago(seconds)} ago"
+                seconds < 1 -> I18n.t.justNow
+                else -> I18n.t.ago(ago(seconds))
             },
             anim = animationFor(s, false, nowMs),
             model = s.model,
@@ -1130,7 +1126,7 @@ object SessionPresentation {
      * full project name still fits beside the ago in a tile.
      */
     fun ago(seconds: Double): String = when {
-        seconds < 1 -> "now"
+        seconds < 1 -> I18n.t.now
         seconds < 60 -> "${seconds.toLong()}s"
         seconds < 3600 -> "${(seconds / 60).toLong()}m"
         else -> {
@@ -1153,17 +1149,17 @@ object SessionPresentation {
         val u = usedPercent
         val w = elapsedPercent
         if (w != null && w > 0 && w < 100 && u > 0) {
-            if (u >= 100) return "Full in now"
+            if (u >= 100) return I18n.t.fullInNow
             if (windowSeconds != null && secondsUntilReset != null) {
                 val fullIn = (windowSeconds * w / 100.0) * (100.0 - u) / u
-                if (fullIn < secondsUntilReset) return "Full in ~${ago(fullIn)}"
+                if (fullIn < secondsUntilReset) return I18n.t.fullIn(ago(fullIn))
             }
         }
-        if (w == null) return "On pace"
+        if (w == null) return I18n.t.onPace
         return when {
-            u > w + 12 -> "Burning fast"
-            u < w - 10 -> "Plenty left"
-            else -> "On pace"
+            u > w + 12 -> I18n.t.burningFast
+            u < w - 10 -> I18n.t.plentyLeft
+            else -> I18n.t.onPace
         }
     }
 

@@ -64,6 +64,9 @@ https://github.com/user-attachments/assets/a24b83af-10a7-400e-adf1-6180a7f68ef3
 
 - Live sessions grid with animated pixel Clawd creatures (working / background / waiting / idle)
 - **Needs-you alerts** — a blinking banner and notification card when an agent waits for approval
+- **Turn-signal flash** (optional) — the camera flash blinks like a car's indicator when an agent needs you
+- **Room-light dim and face-down quiet** — dim with the room's light; lay the phone face down to silence alerts
+- **English or Tiếng Việt** — the dock follows the phone's language, or pick one in Settings or with `Push-DockSettings.ps1 -Language`
 - Background state for subagents and long-running tasks
 - Details / Agents / Tasks panel per session (model, tokens, context, cost, current tool)
 - Usage limits band and table for Claude and Codex (5-hour + weekly windows, reset times, outlook)
@@ -98,6 +101,18 @@ https://github.com/user-attachments/assets/a24b83af-10a7-400e-adf1-6180a7f68ef3
   Pass only `-KeepScreenOn` to change the mode and leave the connection and
   cert alone.
 
+- **Turn-signal flash, room-light dim and face down** are in the dock's
+  Settings (hidden corner, then the PIN). The flash blinks for about 8 seconds
+  when an agent needs you, even with the screen off; any touch stops it, and
+  it stays off during the night-dim window. Room-light dim uses the night-dim
+  level. Face down silences the sound, the flash and the screen wake.
+
+- **Language:** the dock follows the phone's language (Vietnamese phones get
+  Tiếng Việt). To pick one, use Settings > Language on the dock, or run
+  `.\scripts\Push-DockSettings.ps1 -Language vi` (`auto`, `en` or `vi`) on
+  the PC. Like `-KeepScreenOn`, passing only `-Language` leaves the
+  connection and cert alone.
+
 ## How it works
 
 ```mermaid
@@ -121,7 +136,7 @@ flowchart LR
 
 All commands are PowerShell from the repo root.
 
-To skip the build, download the latest debug APK from the [GitHub Releases page](https://github.com/latiosthinh/xi-nhan/releases/latest).
+To skip the build, download the latest signed APK from the [GitHub Releases page](https://github.com/latiosthinh/xi-nhan/releases/latest) and install it with `adb install -r xinhan-X.Y.Z.apk`.
 
 **1. Clone**
 
@@ -343,6 +358,9 @@ py -m unittest discover -s tests                  # Python suite (778 tests)
 claude plugin test tools/claude-mod/dock-limits   # mod suite (13 tests; needs the Claude Code CLI, not in CI)
 ./gradlew :app:assembleDebug                      # build the APK
 ```
+
+Releases are built by GitHub Actions from a `vX.Y.Z` tag: see
+[RELEASING.md](RELEASING.md) for the one-time signing-key setup.
 
 Git-bash gotcha: Gradle’s daemon needs the normal Windows temp dir, so run
 the gradle wrapper as `env -u TMP -u TEMP ./gradlew.bat …` from git-bash.

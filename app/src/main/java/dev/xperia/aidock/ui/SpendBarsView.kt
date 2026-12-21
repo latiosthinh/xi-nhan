@@ -348,7 +348,7 @@ fun barsLayout(
         }
 
         var labelText: TextDraw? = null
-        val label = if (today) "Today" else state.labels.getOrElse(i) { "" }
+        val label = if (today) I18n.t.todayBar else state.labels.getOrElse(i) { "" }
         if (label.isNotEmpty()) {
             val sizePx = px(CHART_LABEL_DP)
             val lw = measure(label, sizePx, today)

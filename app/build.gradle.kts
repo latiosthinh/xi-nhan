@@ -2,6 +2,11 @@ plugins {
     id("com.android.application")
 }
 
+// Release signing comes from the environment: the Release workflow fills it
+// from the repo secrets (see RELEASING.md). Without XINHAN_KEYSTORE_FILE,
+// assembleRelease still builds (CI checks it on every push), unsigned.
+val releaseKeystore: String? = System.getenv("XINHAN_KEYSTORE_FILE")?.takeIf { it.isNotBlank() }
+
 android {
     namespace = "dev.xperia.aidock"
     compileSdk = 34
@@ -14,12 +19,37 @@ android {
         versionName = "0.3.4"
     }
 
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("release") {
+                storeFile = file(releaseKeystore)
+                storePassword = System.getenv("XINHAN_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("XINHAN_KEY_ALIAS")
+                keyPassword = System.getenv("XINHAN_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         debug {
             isMinifyEnabled = false
         }
         release {
-            isMinifyEnabled = false
+            // R8 shrinks and optimises the code: a smaller, quicker app on
+            // an old phone. No third-party code, so the rules stay short.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+            // The PC scripts (Install-Dock, Push-DockSettings) write the
+            // dock's settings with `adb shell run-as`, which only works on a
+            // debuggable app. Keep that working for release builds too.
+            isDebuggable = true
+            if (releaseKeystore != null) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 
